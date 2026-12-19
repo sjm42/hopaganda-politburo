@@ -1,31 +1,76 @@
 # Central service design
 
-Politburo owns managed desired content and delivery history. The database is the authority for one default per
-relay in the first release. The broker distributes directives over MQTT and carries relay reports. Relays render
-defaults and serve BLE check-ins. A sign retains its last picture and continues to talk to its bound relay.
-[Implementation plan](implementation-plan.md)
+Politburo owns managed desired content, settings and delivery history. The database is the authority for one
+content default per relay and the settings distributed to relays and signs. One shared broker carries managed
+traffic for all sites. Relays render defaults and serve BLE check-ins. A sign retains its last picture and
+continues to talk to its bound relay.
+[Implementation plan](implementation-plan.md) · [Decision record](decisions.md)
 
 ## Authority and storage
 
 | Record | Purpose |
 |---|---|
-| Relay | Stable logical ID, active device ID and client binding, approval, name/site, capabilities and availability |
-| Display | Stable logical ID, device ID, bound relay, panel profile, firmware and last observed check-in |
+| Site | Name and relay membership for the fleet summary |
+| Relay | Stable logical ID, active device ID and client binding, approval, site, firmware, capabilities and availability |
+| Display | Stable logical ID, device ID, name (hostname), bound relay, panel profile, firmware, inventory state and last observed check-in |
 | Content | Stable object ID, name, typed authoring values, edit version and meaningful update time |
 | Assignment | One content object as each relay's default. Multiple relays may select the same object. |
 | Desired | Current relay operation, central revision, issued time and exact encoded payload |
+| Settings | Desired relay settings including infrastructure Wi-Fi and admin token hash, relay-distributed display defaults, independent revision and device acknowledgements |
+| Associations | Approved displays per relay with their names, under their own revision |
 | Publication | Latest pending operation per relay topic, including retained deletions, with a generation for acknowledgement |
 | Delivery | Latest relay acceptance and per-sign storage/application evidence, observation time and latest revision-specific error |
+| Firmware baseline | Expected version by product and hardware model. Optional build ID for a pinned build. |
+| Archived relay backup | Relay ID, upload time, archive format/firmware, size and digest, with the original archive stored separately |
 | Audit | Actor, action, resource ID, revision and time. Keep credential values and full payloads out of operational logs. |
 
-Commission relays manually and use their existing local BLE enrollment. A relay's default applies to all of its
-bound displays. Use an explicit `Blank` for blank content. Decide the initial central default during commissioning.
+Enroll relays over HTTPS and approve them in Politburo. Use physical BLE pairing for displays and central approval
+before admitting a display to managed delivery. A relay's default applies to all of its approved signs. Use an
+explicit `Blank` for blank content. Select the initial default in Politburo before switching to managed mode.
 A retained deletion only removes the broker copy. Removal or revocation also needs an explicit change to device
 access. Offline signs can continue to show their last pixels.
 
-Keep human names separate from wire IDs. A replacement relay can deliberately preserve the old device ID through the
-firmware backup flow. Treat restored brokers and credentials as separate recovery concerns. Per-display assignment
-and centrally approved display enrollment can follow when needed.
+Keep human names separate from wire IDs. Politburo assigns display names. At enrollment it can import the names
+already set on the relay. A replacement relay restored from its archive keeps the old device ID and credentials.
+A stolen relay is revoked and a fresh relay is enrolled with its own
+identity, credentials and BLE pairings. The despot can reuse the old site's content and operating policy on the new
+relay. Keep per-display assignments and per-display settings overrides outside the first release.
+
+## Device transport
+
+| Channel | Jobs |
+|---|---|
+| MQTT over TLS | Retained content, operational settings including Wi-Fi credentials and token hashes, approved associations, device presence, delivery and configuration reports. Explicit small, typed commands can be added later with IDs and expiry. |
+| Device HTTPS on a configured nonstandard port | Enrollment and approval, credential issue, automatic relay backup uploads and the revision check after a restore. Future firmware downloads also belong here. |
+| Operator HTTPS on a separate port | Despot GUI, pending enrollment approval, operator API and archive retrieval. Exposure beyond the management network is optional. |
+| BLE | Physical pairing, settings, content, firmware and status between each relay and its own signs |
+
+MQTT and device HTTPS must be reachable by relays, including from sites using the public Internet. The operator
+GUI is served only on its own listener. Keep broker callbacks private. MQTT and device HTTPS use separately scoped
+credentials for each relay. During deliberate enrollment stage the first self-signed device HTTPS certificate as a
+pin. The operator GUI opens new enrollment for 15 minutes and shows the code and relay ID on each pending row.
+The despot compares them with the relay's local GUI and clicks **OK**. Only the approved pending session can
+collect operational credentials. When enrollment is closed, backup uploads and other enrolled operations continue
+on the same HTTPS listener. [Enrollment](https://github.com/sjm42/hopaganda-proto/blob/master/docs/enrollment.md) · [Deployment](deployment.md)
+
+Require TLS 1.3 on the device and operator HTTPS listeners. The stock broker accepts TLS 1.3 and 1.2, and relays
+negotiate TLS 1.3 with it. Serve both HTTPS listeners with HTTP/1.1.
+Use rustls with the AWS-LC provider and its standard TLS 1.3 suites on the server. Keep early data disabled.
+Use Rust libraries for application-side password hashing and digests. The relay uses ESP-IDF's mbedTLS with TLS
+1.3 for both connections. Qualify the exact certificates and protocols on the relay before deployment.
+[rustls providers](https://docs.rs/rustls/latest/rustls/crypto/) · [Relay TLS spec](https://github.com/sjm42/hopaganda-relay/blob/master/notes/firmware-design.md#managed-tls-and-psram-implementation-spec)
+
+Use the shared broker's retained records for routine reconciliation. Issue content, settings and association
+revisions as `max(now in Unix milliseconds, last issued + 1)`, so a database restored from an older snapshot
+issues higher revisions by itself. Use an authenticated HTTPS exchange during enrollment and recovery to compare
+the relay's accepted revisions with Politburo's. Fence publishing to a relay whose accepted mark is ahead until
+the despot reviews it. Credentials may travel over the per-relay MQTT connection, which is TLS-protected,
+authenticated and limited to that relay's topics. Keep backup archives and image binaries out of the broker.
+
+Politburo and the broker run on one VM as one unit. The broker authenticates through Politburo, so new MQTT logins
+fail while Politburo is down. Politburo queues publications while the broker is down. Relays republish all their
+retained status records on every MQTT connect. Each record carries its observation time, so an unchanged republish
+is the same evidence and does not move a sign's last-seen time.
 
 ## Proposed integration contract
 
@@ -33,13 +78,21 @@ Use JSON over HTTPS. Displayable text, guest Wi-Fi values and QR contents are in
 installation. Operators may read and preview those values. Protect administration, update authority and credentials
 that grant infrastructure access. Keep infrastructure credentials out of content records.
 
+Politburo has one local administrator account named `despot`, with access to all central operator actions.
+Relay accounts are separate device identities. Bootstrap and reset the despot password from the server console.
+Use standard password storage, rate-limited login and a cookie session for the UI. Keep browser writes protected
+against forged requests and invalidate sessions after a reset. External SSO is outside the pilot.
+[Authentication guidance](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html)
+
 | Operation | Behaviour |
 |---|---|
 | POST `/api/v1/content` | Create typed content with a human-readable name |
 | GET or PUT `/api/v1/content/{id}` | Inspect an authorized view or replace an object |
 | PATCH `/api/v1/content/{id}` | Later automation can merge selected fields into an existing object |
 | PUT `/api/v1/relays/{id}/default` | Select the object that the relay's signs inherit |
-| GET `/api/v1/relays/{id}/status` | Desired revision, relay acceptance, last contact and fallback state, with per-sign progress |
+| GET or PUT `/api/v1/relays/{id}/settings` | Read or set managed relay settings and its display defaults |
+| GET `/api/v1/relays/{id}/status` | Desired revision, relay acceptance, connectivity and per-sign progress |
+| GET `/api/v1/status` | Fleet exceptions grouped by site, based on the expected inventory and the latest observations |
 
 1. Authenticate and authorize. Use a strong edit ETag with `If-Match` on object updates. Compare it in the same
    transaction that writes the new version. A stale validator gets 412. A current, identical submission preserves
@@ -61,33 +114,151 @@ A password change is a normal edit, with an overnight window and eventual delive
 cadence. Automated rotation can follow through a password-only PATCH scoped to one object. Keep SSID, labels, logo
 choice and layout while merging the new passphrase.
 
-## Local fallback and handback
+## Managed settings and check-in cadence
 
-A managed relay normally serves the most recent usable Politburo default. A relay administrator can save a temporary
-local default when Politburo is unavailable. Store it separately from the last accepted central directive and
-revision. Reject fallback writes by the content token, standalone MQTT or an unauthenticated caller. Central
-authoring and approved assignments stay intact.
+Use an independent settings revision per relay. Politburo publishes the relay's operational settings and one display
+policy that it will send over BLE:
+- relay: time zone, reporting intervals, infrastructure Wi-Fi profiles and admin token hash;
+- displays: power mode, battery and USB check-in intervals, jitter, refresh policy and admin token hash.
 
-The relay establishes Politburo availability from a fresh, relay-scoped synchronization reply. A broker connection
-or retained MQTT record alone is insufficient. While the relay awaits reconciliation it can continue serving a
-saved fallback. On a fresh reply confirming the current central default, make that default effective and clear the
-fallback together. Accept an unchanged central revision at handback. Leave the local fallback in place if the
-reply is missing, invalid, stale or cannot be rendered, and show the reason. A local save can race with handback.
-Check fallback permission again when committing the save, so an editor left open during recovery cannot replace
-the restored central content. Displays pick up the restored default on their normal check-ins.
-[Pilot MQTT synchronization](https://github.com/sjm42/hopaganda-proto/blob/master/docs/mqtt.md#managed-pilot)
+Displays always inherit their relay's Wi-Fi profiles. Displays support WPA-Personal only, so Enterprise profiles
+are left out of their list. Warn the despot when that leaves a relay's displays with no maintenance Wi-Fi.
+Display names come from the association records. Politburo takes admin tokens once in its GUI and stores and
+publishes only the PBKDF2 hash. Managed settings take precedence over local values.
 
-The relay allocates its own BLE offer revisions, including on switches between central and local content. Only a
-confirmed local frame revision and fingerprint with a known central origin can advance that central revision's
-delivery status. Keep temporary local edits out of central content and report their activation as status.
+The first network join is local. Stage a central Wi-Fi change: the relay keeps its last working profile set,
+reverts if the new set cannot reach the broker within a bounded time, and reports the outcome. An emergency repair
+through the recovery AP is reported as a local network override, which the despot adopts or replaces. Visitor Wi-Fi
+shown on the signs is separate content with no authority over the network the relay joins.
 
-## Operator interface
+Validate a complete bounded settings record before the relay persists and acknowledges it. Reuse the BLE settings
+exchange. Compare the display's reported settings fingerprint to the exact record offered to that sign, which can
+include its hostname. Track desired, relay-stored and display-stored settings separately from content. A rollback,
+restart or broker loss preserves last usable settings.
 
-Start with content edit and preview, relay default selection, and a per-relay view of each sign's delivery. Show
-desired revision, relay acceptance, stored frames, last confirmed application and last observed check-in separately.
-Show when local fallback is active and when the relay has yet to confirm handback. Published or retained status
-may describe earlier observations. Show observation time and mark unknown or delayed signs without treating a sleeping
-sign as a delivery failure.
+The current display firmware gives local overrides precedence and reports their field mask. Add a managed flag to the
+BLE Welcome settings flags. A managed display drops its local values, locks its settings page and reports an empty
+local-field mask. That empty mask with a fingerprint matching the offered record is the adoption evidence. Legacy
+signs unable to enforce it are incompatible with full management. Update them over BLE before the relay becomes
+managed. Keep standalone precedence available
+when the sign is deliberately decommissioned or reset.
+[Existing display settings exchange](https://github.com/sjm42/hopaganda-proto/blob/master/docs/link.md#display-settings)
 
-Later work can add HTTPS enrollment with confirmation codes, display approval and rejection, per-display settings and
-firmware management. Central settings need a separate policy for existing local field overrides.
+Calculate lateness using the last **confirmed effective** policy, with its battery or USB interval, jitter and
+operating slack. A shorter interval is pending until the display adopts it. With Auto power mode, last observed
+external power can change while a sign sleeps. Use a conservative bound from both intervals when the power state is
+uncertain. Power loss, maintenance and abnormal-restart backoff can still interrupt normal check-ins.
+
+## Managed operation during outages
+
+A managed relay continues serving the last usable central content and settings through outages and reboots.
+Disable the local editor, standalone MQTT authoring and local policy writes in managed mode. Keep the protected
+physical recovery AP for restoring connectivity and the existing local backup restore path. Reconcile restored
+devices with the enrolled authority before adopting newly restored policy or exposing it as current.
+
+Keep the green-button check-in. It asks the relay for the current approved work just like a timed check-in, and
+never changes management policy. Normal sign operation uses BLE and cached relay state, so a failed Internet request
+cannot block the visit. The next live MQTT delivery updates what the relay serves. The relay maps each central
+directive to its local BLE offer revision and fingerprint before reporting confirmed application.
+
+## Fleet status
+
+Plan for the fleet anticipated after a company-wide adoption: 4–7 sites with 2–6 displays each, usually 2–3. The
+pilot is smaller. One site can contain several relays. Keep a summary tab
+grouped by site, with an exceptions view and links to the affected relay and sign. Include:
+
+| Exception | Evidence |
+|---|---|
+| Relay unavailable or stale | Broker presence, last live observation and last observed content and settings revisions |
+| Sign missing or late | Expected inventory and last observed check-in, compared with last confirmed effective cadence. Distinguish never seen, settings unconfirmed, a late sign and an unreachable relay. |
+| Content pending or failed | Central desired revision, relay acceptance, sign's latest stored and applied content, and any reported render or refresh error |
+| Settings pending | Desired relay revision, last accepted relay revision and the sign's last confirmed record fingerprint and timing source |
+| Firmware needs attention | Last reported relay or sign version versus the configured baseline for that product/model. Distinguish unknown version and an unset baseline. |
+| Device needs attention | Low battery or maintenance state when reported. Give the observation time and leave unavailable fields unknown. |
+
+A new BLE association enters pending inventory through the relay. Keep approved devices visible during outages and offer an
+explicit retire action for removed signs. A pending sign looks the same as a freshly paired sign with no content.
+Unknown cadence does not suppress an older content or settings mismatch.
+Retained status is previous evidence and does not advance last-seen time. A device can show the right
+pixels without a new panel cycle. Use a matching reported applied fingerprint when available to distinguish
+equivalent pixels from an actual content mismatch.
+
+The firmware baseline is an operator-selected known-good release, with an optional exact build requirement.
+Firmware reporting and the summary are read-only with respect to the device updater.
+
+## Retire a sign
+
+**Deferred beyond the pilot.** In the pilot a sign is removed with the existing BLE **Remove** and physical
+removal, and the despot marks it retired. The design below stays for a later milestone.
+
+The despot retires an individual sign. Mark its approved binding as **Retiring**, and stop delivery of the relay's
+normal default to that sign. Keep its authenticated BLE route long enough to deliver a blank frame to that sign
+alone. Suppress the status overlay for the retirement frame. Confirm the blank was applied, then clear the pairing
+and preserve blank pixels across sleep or restart until deliberate re-enrollment. Persist the transition, retry it
+after interruption, and bind its acknowledgement to the retiring display's approved association.
+
+The existing BLE `Removed` path clears content and shows the enrollment screen. Retirement needs an explicit
+managed retirement capability to leave a blank panel. Keep an offline sign in **Retiring** with blank unconfirmed.
+The fleet summary keeps that row visible until the relay confirms blanking and disassociation or until the despot
+signs the unit off as lost, stolen or otherwise unavailable. Sign-off closes the active alert and removes the unit
+from operational lists while recording **blank unconfirmed** in history. Withdraw its approval and prevent
+automatic readmission on a late check-in. Require a new explicit pairing and approval if it returns.
+
+## Revoke a relay
+
+The despot opens a separate confirmation view showing the relay ID, site and affected signs. Require a reason and
+typed relay ID to submit. Record the relay ID, credential generation, actor, time and reason in a durable
+append-only file on the same VM, outside the main Turso database. Store identifiers and metadata only.
+
+Use the file as a deny list for both MQTT and device HTTPS. Sync each append before reporting a successful
+revocation. Load it before admitting relays on startup or database restore. Keep device access fenced if the
+configured journal is unavailable during recovery. After persisting a revoke, immediately disconnect the live
+MQTT session through RMQTT's bearer-protected loopback management API. Reconcile the journal and pending
+disconnects before reopening device access after a restart. Verify the target is no longer online. Show the difference between confirmed
+disconnection and a kick still pending due to a broker/API fault. A new session cannot authenticate with revoked
+credentials. Readmission requires deliberate re-enrollment and new credentials.
+
+Revocation stops network access. The relay and signs may keep previously cached content. For a planned removal
+where blank screens matter, retire and confirm the signs before revoking their relay.
+[Broker management setup](install-debian.md#configure-the-broker)
+
+## Relay backup archive
+
+The relay automatically uploads its existing full, versioned backup over device HTTPS after enrollment and
+after durable changes to restorable configuration or BLE bonds. Debounce bursts, skip identical snapshots, and
+retry the newest archive when the service returns. An ordinary content edit or check-in does not schedule an upload.
+Export a consistent snapshot and release device state locks
+before sending it. Bound the raw request to the current 256 KiB relay archive limit. Verify the archive identity
+against the authenticated relay and treat repeat uploads of the same digest as the same snapshot. Acknowledge
+only after durable storage. Store the original bytes and record the archive version, digest and timestamp.
+Keep collection and retry status visible to the despot.
+
+Default archive retention is 30 days, configurable in Politburo Settings. Deduplicate identical retries. Keep
+the latest usable archive for each active relay even if its configuration has not changed within the window.
+Expire older generations by upload time and preserve the retention policy across Politburo restarts.
+
+Device HTTPS credentials permit upload for their own relay. Archive download and retirement are despot operations
+on the private UI. Restore stays on the relay's local admin UI, including replacement-hardware restore. Keep a
+recovery copy available when Politburo is down. The MQTT protocol can accommodate an archive of this size, but the
+relay currently uses a 16 KiB MQTT outbox and the normal MQTT payloads are small. HTTPS gives the archive its own
+body limit, retry and durable acknowledgement. [MQTT packet format](https://docs.oasis-open.org/mqtt/mqtt/v3.1.1/os/mqtt-v3.1.1-os.html)
+
+Relay archives contain infrastructure Wi-Fi and broker credentials, authentication data and BLE bonds. Limit archive
+read and export through the application to the despot. Store original archives with restricted file permissions on
+the trusted host and protect off-host copies under the site's usual infrastructure backup controls. Record upload
+and download events without payloads. Keep the archive opaque in the UI. Include potentially exposed relay
+credentials and BLE bonds in the compromise redeployment checklist.
+
+Politburo's embedded Turso database is separate from the relay archives. Its owning process creates a daily
+`VACUUM INTO` snapshot on the VM. Restore to a new file with the service stopped and retain the current
+revocation journal. A full VM snapshot captures the journal at that point. After a full VM rollback, the despot
+reviews later revocations before reopening device access. An operator can inspect a separate snapshot with
+another compatible tool. Keep alternate tools off the live database. [Restore procedures](deployment.md#local-and-host-recovery)
+
+A local archive restore on new hardware gives a functionally identical relay: identity, MQTT and device HTTPS
+credentials, network configuration and bonds. It needs no re-enrollment or pairing. The old unit is broken or kept
+off the network, and that is the operator's responsibility. For theft, revoke, enroll a fresh device and pair the
+displays again. A restored relay compares its accepted revisions with Politburo and adopts the current retained
+state. Local restore cannot edit the central assignment.
+
+Managed firmware distribution is a later milestone.

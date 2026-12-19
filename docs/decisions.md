@@ -1,0 +1,106 @@
+# Pilot design decisions
+
+Decisions taken on 2026-12-20 after the readiness review of the Politburo, protocol and relay specifications.
+Other documents follow this record. Where they disagree, this record wins until they are corrected.
+[Implementation plan](implementation-plan.md)
+
+## Fleet size
+
+4–7 sites with 2–6 displays each, usually 2–3, is the fleet anticipated if the system is adopted across the
+company. The pilot itself is smaller. Use 20 relays and 100 displays as the host simulation target.
+
+## Relay TLS (D1, D2)
+
+- The relay uses ESP-IDF's mbedTLS through esp-tls for both managed connections: ESP-MQTT for MQTT and
+  `esp_http_client` for device HTTPS. `CONFIG_MBEDTLS_SSL_PROTO_TLS1_3=y` is set. TLS 1.2 stays compiled in for
+  standalone connections. With no version preference the client offers both and negotiates TLS 1.3 with a TLS 1.3
+  server. ESP-MQTT 1.2.0 exposes no version setting.
+- TLS buffers go to PSRAM through mbedTLS's external-memory allocation and dynamic buffers. Measure the placement on
+  the board.
+- During enrollment the relay captures the first device HTTPS certificate in a verification callback, shows its
+  full fingerprint in the local GUI and pins it after approval. The operator GUI shows the expected fingerprint.
+- A pure Rust TLS client stays a later research topic and does not gate the pilot.
+- C libraries are acceptable where Rust offers no mature equivalent. The server uses rustls with the AWS-LC provider.
+  Both maintained rustls providers (AWS-LC and *ring*) contain C and assembly, and RMQTT 0.24.0 compiles in AWS-LC on
+  Linux whatever Politburo chooses.
+
+## Central settings and credentials (D3, D4, D8)
+
+- Credentials may travel over the per-relay MQTT connection: it is TLS-protected, authenticated and limited to that
+  relay's topics by the broker. Backup archives still go over HTTPS.
+- Politburo owns, per relay:
+  - the relay's infrastructure Wi-Fi profiles,
+  - the relay's admin token,
+  - the display admin token,
+  - display names (hostnames),
+  - the display timing and power settings.
+- Admin tokens travel and are stored as PBKDF2 hashes (`TokenHash`). Politburo takes the plain token once in its
+  GUI and keeps only the hash.
+- Displays always inherit their relay's Wi-Fi profiles. Displays support WPA-Personal only, so a relay's Enterprise
+  profiles are left out of the display list. A site whose relay uses only Enterprise networks gives its displays no
+  maintenance Wi-Fi. The despot sees that as a warning on the relay.
+- The first network join stays local, since a relay needs a network before it can enroll. A central Wi-Fi change is
+  staged:
+  1. The relay keeps its last working profile set.
+  2. It reverts to that set if the new set cannot reach the broker within a bounded time.
+  3. It reports the outcome.
+- An emergency repair through the recovery AP is reported to Politburo as a local network override. The despot
+  adopts it into the central settings or replaces it. The staged rule still protects the relay.
+- When a relay enrolls, it offers its current display names, Wi-Fi profiles and token hashes. The despot can import
+  them as the initial central values.
+- Device credentials:
+  - a random 32-byte bearer token for device HTTPS,
+  - a separate MQTT username and password,
+  - both stored hashed on the server.
+
+  Rotation happens only through re-enrollment in the pilot.
+- On BLE, a Welcome settings flag tells a display that its relay is managed. The display drops and locks its local
+  values and reports an empty local-field mask. That empty mask, plus a fingerprint matching the record offered, is
+  the adoption evidence. [Link](https://github.com/sjm42/hopaganda-proto/blob/master/docs/link.md#display-settings)
+
+## Revisions after a database restore (D5)
+
+Politburo issues content and settings revisions as `max(now in Unix milliseconds, last issued + 1)`. Revisions are
+already u64 on the wire. A database restored from an older snapshot then issues higher revisions by itself. The
+HTTPS recovery exchange becomes a check of the relay's accepted high-water marks before publishing resumes. Fence
+publishing for a relay whose reported mark is ahead of Politburo's clock.
+
+## Scope and storage (D6, D7, D9, D10)
+
+- **D6.** Defer per-sign retirement and the lost or stolen sign-off. In the pilot a sign is removed with the
+  existing BLE **Remove** and physical removal, and Politburo marks it retired.
+- **D7.** Turso 0.8.4 is the database, behind a thin storage layer, with snapshot restores rehearsed early.
+- **D9.** A sign that is paired but not yet approved looks the same as a sign that has just been paired locally and
+  has no content yet. No new display state.
+- **D10.** Approved display associations and their names travel on a separate retained `relay/R/displays` topic
+  with its own revision. Approving a display or renaming it does not bump the settings revision.
+
+## Relay replacement from backup
+
+A backup restored on new hardware gives a functionally identical relay:
+- the same identity, credentials, profiles and BLE bonds,
+- MQTT and device HTTPS credentials reused as they are,
+- no re-enrollment and no new pairing.
+
+The old unit is broken or kept off the network. That is the operator's responsibility. Politburo does not detect
+two units with one identity. A stolen relay is the different case: revoke it and enroll a new identity.
+
+## Politburo and the broker
+
+Politburo and RMQTT run on the same VM as one unit. The broker authenticates through Politburo, so new MQTT logins
+fail while Politburo is down. Politburo queues publications while the broker is down. Signs keep working on cached
+state either way.
+
+Relays republish all their retained status records on every MQTT connect. The broker keeps retained messages in RAM
+only, so a broker restart would otherwise lose fleet status until the next change. That is a handful of small
+messages per relay. Each record carries its observation time, so Politburo treats an unchanged republish as the
+same evidence and it does not move a sign's last-seen time.
+
+## TLS versions (D11)
+
+- Politburo's device and operator HTTPS listeners accept TLS 1.3 only.
+- The broker runs stock RMQTT 0.24.0. Its rustls safe defaults enable TLS 1.3 and TLS 1.2, and no setting or Cargo
+  feature removes TLS 1.2, so refusing it would need a source change. We do not make one.
+- Relays offer TLS 1.3, so managed MQTT negotiates TLS 1.3. TLS 1.2 under rustls offers only forward-secret AEAD
+  suites. A handshake capture on the VM shows the negotiated version, as in the
+  [runbook](install-debian.md#start-and-verify-the-broker).

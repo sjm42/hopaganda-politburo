@@ -1,49 +1,139 @@
 # Reference deployment on Debian
 
-**Plan for managed operation.** The pilot uses a dedicated broker and manually provisioned relay accounts with
-direction-specific topic permissions. RMQTT is a reference candidate. Select and test a release before deployment.
-Automated HTTPS enrollment and broker callbacks follow the pilot. [Implementation plan](implementation-plan.md)
+One shared MQTT broker serves all sites. Relays open outbound connections to MQTT over TLS and to the Politburo
+device HTTPS listener. A separate HTTPS port serves the operator GUI. Among the HTTPS listeners, only the device
+port needs site or Internet exposure. Operator exposure is optional and private by default. Keep broker-to-service
+control endpoints private. [Service design](service.md) · [Paste-ready Debian runbook](install-debian.md)
 
 ## Network and installation
 
-1. Place the service and broker on a private Debian VM reachable from the management network. Use separate service identities and persistent storage for database, broker state, certificates and backups. Relays initiate outbound traffic. Serve the operator UI and API over verified HTTPS.
-2. Provide a resolvable HTTPS service URL, usually TCP 443, and an MQTT TLS listener, usually TCP 8883. Reserve the permanent enrollment URL for automated provisioning. Optionally provide local NTP on UDP 123, for example via chrony. Permit DNS as needed. Neither public Internet nor guest-to-management routing is required.
-3. Install a tested [RMQTT release](https://github.com/rmqtt/rmqtt) or build the [rmqttd package](https://github.com/rmqtt/rmqtt/blob/master/rmqtt-bin/Cargo.toml) with `cargo install rmqttd`. Record the version and check `rmqttd --help`. Obtain the matching release's example configuration and plugin files separately if the binary installation does not include them. Check available plugins before selecting the integration.
-4. Configure a TLS certificate and matching private key on the internal listener, disable anonymous access and disable plaintext external listeners. Provision relay broker trust independently of the HTTPS identity. Bind each relay account to its client ID and own relay routes. Use a separate service account, a dedicated managed topic root and default-deny rules. Include retained state and resubscription in commissioning. [Pilot topic matrix](https://github.com/sjm42/hopaganda-proto/blob/master/docs/mqtt.md#managed-pilot)
-5. Run both services under the VM's supervisor with monitored restarts. Keep request bodies and credentials out of logs. Protect the database, broker configuration, authority identity and backups as secret-bearing data. Take a consistent SQLite snapshot through the backup API or by stopping the service for backup. Retained broker content is a projection of the database. [SQLite backup API](https://sqlite.org/backup.html)
+1. Place Politburo and the broker on one Debian VM or equivalent managed host and run them as one unit. The
+   broker authenticates through Politburo, so new MQTT logins fail while Politburo is down.
+   Give each a service identity and
+   persistent storage for database, certificates and backups. Keep the application database and broker control
+   endpoints off public listeners.
+2. Give device HTTPS a stable DNS name and configured nonstandard TCP port, for example 8443. Bind operator
+   HTTPS separately and allow access from the operators' management network. Give the shared MQTT listener a
+   stable DNS name and TLS port, normally 8883. Test DNS, time, MQTT and device HTTPS from a relay network.
+3. Put request size, concurrency, time and rate limits on public routes. New enrollment requests are closed by
+   default and accepted for 15 minutes after the despot opens enrollment. This gates the application route only.
+   The device listener and its authenticated backup and recovery routes keep running. Device credentials scope
+   archive uploads and recovery requests to the authenticated relay.
+   Reject oversized uploads before reading the whole body. Bind device credentials to their device scope and
+   serve archive downloads and admin routes only on the operator listener.
+   [REST service safeguards](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html)
+4. Build stock RMQTT 0.24.0 as in the runbook. Relays negotiate TLS 1.3 with it. The broker also accepts TLS
+   1.2 ([D11](decisions.md#tls-versions-d11)). For each
+   relay bind a unique account to the expected client ID and its direction-specific topic permissions. Disable
+   anonymous access and plaintext public listeners. Test denial and revocation of active sessions. A broker
+   plugin or provisioning adapter can issue the account after HTTPS approval. Static accounts can serve a lab
+   slice before that adapter exists. [Pilot topic matrix](https://github.com/sjm42/hopaganda-proto/blob/master/docs/mqtt.md#managed-pilot)
+5. Run both services with monitored restarts. Keep secrets and request bodies out of logs. Take a daily Turso
+   snapshot on the VM using `VACUUM INTO`. Keep the revocation journal on the VM outside the database file and
+   its snapshot directory. When the host team takes a VM snapshot, include its persistent state volumes.
+   Retained broker content is a projection of the database.
+   [Turso 0.8.4 compatibility](https://github.com/tursodatabase/turso/blob/v0.8.4/COMPAT.md)
 
-## Manual commissioning runbook deliverable
+## Device HTTPS trust
 
-Ship paste-ready commands against the chosen Debian and broker releases. The operator supplies the server name,
-certificate path, relay ID, broker account and initial default. The runbook must cover installing services,
-provisioning one scoped client ID, setting relay trust and commissioning through the local admin UI, pairing signs,
-checking a displayed test change, and undoing the pilot configuration. Use example IDs and placeholders for secrets.
-Verify the commands from a disposable VM and a bench relay, and record the expected output for each step.
+The device endpoint uses a self-signed TLS certificate with a 20-year validity period. Test that exact certificate
+with the relay's ESP-IDF mbedTLS client on the ESP32-S3, including cold boot and time synchronization. During
+intentional enrollment the relay captures the first certificate in a verification callback and stages it as its pin.
+Check hostname and validity, then require that certificate on retries and after approval. Display the full observed
+fingerprint in the relay's local GUI. The operator GUI provides the expected fingerprint for the device listener
+over a separately trusted management connection. MQTT has its own server identity and trust
+supplied through approved enrollment.
+[Relay TLS spec](https://github.com/sjm42/hopaganda-relay/blob/master/notes/firmware-design.md#managed-tls-and-psram-implementation-spec) · [TOFU model](https://www.rfc-editor.org/rfc/rfc7435.html)
 
-## Optional automatic provisioning
+Require TLS 1.3 and HTTP/1.1 on both HTTPS ports. Build Axum with the HTTP/1 feature, advertise HTTP/1.1 in ALPN
+and run Hyper's HTTP/1 connection path. Keep early data and protocol upgrades off. Test TLS 1.3 acceptance and
+TLS 1.2 refusal from a relay network. Update pilot relays locally before enrollment. Record handshake results
+and memory headroom for both managed connections with the mbedTLS build while a BLE firmware transfer runs.
+Check certificate validity dates and
+require SNTP before opening either managed connection. NTP is available at the sites. Test a cold boot with NTP
+unavailable and then restored, and verify that the local web UI and BLE check-in work while waiting.
 
-After HTTPS enrollment is implemented, issue unique credentials to an approved relay over the established enrollment channel. Bind broker callbacks to loopback and protect the callback endpoint. The broker can use the [RMQTT HTTP authentication plugin](https://github.com/rmqtt/rmqtt/blob/master/docs/en_US/auth-http.md). The following are proposed loopback bindings using the plugin's documented substitution fields.
+The deployment uses a pinned self-signed leaf and accepts redeployment after a compromise. Replace device TLS
+trust through deliberate local re-enrollment. Keep the existing pin on a mismatch and surface a diagnostic.
+For commissioning over a public path, the despot can compare the full device certificate fingerprint on the two
+GUIs. The six-digit code identifies the pending relay request. The fingerprint verifies the TLS server identity.
 
-| Setting | Example | POST parameters |
-|---|---|---|
-| `http_auth_req.url` | `http://127.0.0.1:9090/mqtt/auth` | clientid `%c`, username `%u`, password `%P` |
-| `http_acl_req.url` | `http://127.0.0.1:9090/mqtt/acl` | access `%A`, username `%u`, clientid `%c`, topic `%t`, ipaddr `%a` |
+## Enrollment and backup commissioning
 
-Enable the plugin for authentication and authorization. Bind the account to the claimed client ID and approved assignments. Return an explicit 2xx `allow` or `deny` according to the installed plugin's contract. Never grant relay superuser access. Allow desired-state subscriptions only for assigned resources. Limit publishes to the relay's own availability, progress and telemetry routes. Block wildcards that escape scope. Check bridge permissions separately.
+The operator starts with local infrastructure network access and the device HTTPS URL. The despot opens the
+enrollment window. The relay submits its request and shows a six-digit confirmation code in its local GUI.
+In another tab, the despot compares the displayed code and relay ID with the waitlist and clicks **OK** on the
+matching row. The despot can import the relay's existing display names, Wi-Fi profiles and token hashes.
+Politburo issues distinct device HTTPS and MQTT credentials to the approved pending session. The
+relay tests both connections before committing managed mode. Display pairing stays physical, with central approval
+of the association. Put the exact steps and expected results in the paste-ready runbook, then verify them on a
+disposable VM and bench relay.
 
-**Close the fallback path.** A non-2xx callback response can mean `ignore`, allowing later rules to decide. In `rmqtt-acl.toml` replace a terminal `["allow", "all"]` with `["deny", "all"]` and enable the plugin's denial-on-error behaviour. Confirm actual authentication-chain ordering. Disabling anonymous connections alone is insufficient. New connections may fail while the authority is down. Existing relays must keep serving cached content.
+The relay automatically uploads its backup after enrollment and restorable configuration changes. Verify that
+capture is consistent, upload retries survive interrupted connections and a relay reboot, identical uploads do not
+multiply archive copies, and a backup cannot be uploaded under another relay's ID. Restrict archive files to the
+service and authorized host operators, and downloads to the despot interface. Keep a recovery copy available
+independently of Politburo under ordinary infrastructure backup controls.
 
-Manual broker configuration remains supported. A different broker can implement the same permissions without HTTP callbacks.
+## Local and host recovery
+
+- **Failed relay.** Keep the original unit off the network; that is the operator's responsibility. Apply its
+  latest archive on the replacement's local admin UI. The replacement is functionally identical: same identity,
+  MQTT and HTTPS credentials, profiles and BLE bonds. Check network access and confirm the relay reconnects and
+  adopts the current Politburo state.
+  [Relay operator procedure](https://github.com/sjm42/hopaganda-relay/blob/master/docs/bring-up.md#operator-procedure)
+- **Stolen relay.** Revoke and disconnect the old relay immediately. Enroll a fresh relay with new credentials,
+  reassign the site/default and pair the displays again. Avoid reusing the stolen unit's identity and bonds.
+- **Turso-only restore.** Stop Politburo and restore a verified snapshot as a fresh database file. Keep the
+  current VM-local journal. Replay its revocations with new device sessions and publishing fenced. Confirm
+  approvals and retired topics before reopening device access. Time-based revisions put new publications above
+  what relays accepted. Compare each relay's accepted marks on reconnect and fence any relay that is ahead.
+- **Full VM restore.** Keep device traffic blocked and desired publishing paused before starting the restored
+  VM. The restored journal can be as old as the restored database. The despot reviews the relays and reapplies
+  any revocations since the snapshot before reopening access. Where the despot cannot establish whether a
+  credential is still valid, leave it denied, verify the relay and issue fresh MQTT and HTTPS credentials.
+  Invalidate restored operator sessions and pending enrollments. Then reconcile approvals and revisions as for
+  a database-only restore. A revoked relay does not regain access during the review.
+- **Compromise redeployment.** Rebuild the deployment with new server keys and relay credentials. Re-enroll relays
+  deliberately against the replacement device listener. Rotate infrastructure credentials or repair BLE associations
+  when the reachable relay archives or device keys were exposed. Keep the compromised deployment and its credentials
+  out of the new trust chain. [Key compromise and recovery](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html#key-compromise-and-recovery)
+- **Operating manual.** Cover local setup and emergency network recovery, HTTPS enrollment with the trusted
+  certificate, green-button check-ins, fleet status, backup receipt and local restore, certificate replacement,
+  despot password reset and host recovery. Include named site variables, protected credential custody and exact
+  commands after the service and broker release are selected.
+
+## Firmware rollout
+
+1. Pin a compatible relay and sign firmware pair. Rehearse the upgrade and recovery on one sign of each deployed
+   compatibility level. Keep the previous pair and a relay archive accessible from the internal network.
+2. If a protocol change would cut off the BLE update route, deliver an approved compatible build through the
+   old relay first and verify a visit on the intended relay version on the bench. If neither release pair can
+   bridge the change, book physical access before rolling out that site. Use the existing sign maintenance Wi-Fi
+   or USB procedure when BLE is unavailable. The network team can reach the relay Wi-Fi and arrange physical
+   access to the signs. Confirm the sign's maintenance reachability during the rehearsal.
+3. Use the relay's local web GUI to install the new relay firmware. Verify its TLS and sign check-ins, then verify
+   the sign's reported firmware, adopted settings and a physically applied content revision. Roll back only to a
+   known compatible pair that preserves managed restrictions, or take the unit out of managed service first.
+   [Sign maintenance procedure](https://github.com/sjm42/hopaganda-display/blob/master/docs/bring-up.md)
 
 ## Commissioning checks
 
-- Confirm valid TLS and certificate pin behaviour. Refuse an incorrect server identity and an invalid account, even when the callback is offline or returns an error.
-- Verify each relay can report and subscribe only within its approved scope. Test denied cross-relay and wildcard routes with test accounts. On revocation end active access as well as future logins. Record how the selected broker applies ACL and credential changes to connected clients.
-- Stop the broker, submit two updates, restart with empty retained storage and check that only the latest desired state reaches the display. Confirm last-will and subsequent online recovery.
-- Stop Politburo with the broker still up. Save a local default with the relay admin token, then restart Politburo
-  and verify that the same central revision takes effect again. Confirm the override and handback appear in relay
-  status and on the panel at subsequent check-ins.
-- Rehearse an older database backup with test data. Pause desired publishing and successful sync replies. Confirm
-  active relay credentials, retired topics and each relay's accepted central revision floor before resuming.
-  Leave unreachable relays fenced until reconciled. A current database can rebuild lost broker retention directly.
-  [Backup and recovery boundaries](https://github.com/sjm42/hopaganda-proto/blob/master/docs/security.md)
+- From an off-site relay network verify MQTT TLS and device HTTPS. Confirm the operator GUI and archive downloads
+  only appear on the operator listener. Check that closing enrollment rejects new requests while existing relays
+  can upload backups. Exercise expired pending requests, repeat approvals, a changed HTTPS certificate, duplicate
+  active IDs and invalid post-enrollment credentials.
+- Verify that a blocked MQTT port and a blocked HTTPS port produce distinct diagnostics. Stop Politburo with the
+  broker up and confirm new MQTT logins are refused, then stop the broker with HTTPS up. Existing signs keep
+  working on cached policy and the green-button check-in. Local managed authoring remains disabled on station
+  Wi-Fi and the recovery AP.
+- Stop the broker, submit two updates, and rebuild an empty broker from the database. Confirm only the latest
+  desired content and settings are republished, and relays republish their status on reconnect.
+- Publish a Wi-Fi profile set the relay cannot use. Confirm it reverts to the last working set and reports it.
+- Revoke a connected test relay through the despot confirmation. Verify that the reason is retained, an active
+  MQTT session is kicked via loopback, and MQTT reconnection and device HTTPS calls are denied. Restore a
+  Turso snapshot from before the revoke and confirm the VM-local journal still denies the old credentials.
+  Rehearse a full VM restore with public device access closed until the despot completes the review.
+- Confirm a settings update on a sleeping sign remains pending until adopted. Test a sign with older firmware
+  and a prior local timing override. Restore a relay archive on a second board and confirm it reconnects with
+  the archived credentials while the original stays off. An old status replay cannot make an observation look fresh.
