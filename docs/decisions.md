@@ -72,8 +72,11 @@ publishing for a relay whose reported mark is ahead of Politburo's clock.
 - **D7.** Turso 0.8.4 is the database, behind a thin storage layer, with snapshot restores rehearsed early.
 - **D9.** A sign that is paired but not yet approved looks the same as a sign that has just been paired locally and
   has no content yet. No new display state.
-- **D10.** Approved display associations and their names travel on a separate retained `relay/R/displays` topic
-  with its own revision. Approving a display or renaming it does not bump the settings revision.
+- **D10.** A relay submits each new display pairing with an authenticated device HTTPS request, as it does its own
+  enrollment. The submission is idempotent: it carries the display's ID, model, firmware and current name, and
+  the reply is pending, approved or rejected. Approved display associations and their names travel on a separate
+  retained `relay/R/displays` topic with its own revision. Approving a display or renaming it does not bump the
+  settings revision.
 
 ## Relay replacement from backup
 

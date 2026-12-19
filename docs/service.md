@@ -41,7 +41,7 @@ relay. Keep per-display assignments and per-display settings overrides outside t
 | Channel | Jobs |
 |---|---|
 | MQTT over TLS | Retained content, operational settings including Wi-Fi credentials and token hashes, approved associations, device presence, delivery and configuration reports. Explicit small, typed commands can be added later with IDs and expiry. |
-| Device HTTPS on a configured nonstandard port | Enrollment and approval, credential issue, automatic relay backup uploads and the revision check after a restore. Future firmware downloads also belong here. |
+| Device HTTPS on a configured nonstandard port | Enrollment and approval, credential issue, pending display pairings, automatic relay backup uploads and the revision check after a restore. Future firmware downloads also belong here. |
 | Operator HTTPS on a separate port | Despot GUI, pending enrollment approval, operator API and archive retrieval. Exposure beyond the management network is optional. |
 | BLE | Physical pairing, settings, content, firmware and status between each relay and its own signs |
 

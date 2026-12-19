@@ -88,9 +88,10 @@ growth. That target measures server and broker load only.
 - Preserve the last accepted central directive and settings through outages and restart. Disable policy changes
   through the local editor, MQTT authoring and the physical recovery AP while managed. Keep diagnostics, emergency
   connectivity repair and local archive restore. An explicit local decommission/reset is a separate workflow.
-- Reuse physical BLE pairing, submit the association for Politburo approval and use the single shared rendering for
-  all approved E1002 signs. A sign awaiting approval looks like a freshly paired sign with no content yet. Publish
-  approved associations and display names on the retained `relay/R/displays` topic, separate from settings.
+- Reuse physical BLE pairing, submit the association over device HTTPS for Politburo approval and use the single
+  shared rendering for all approved E1002 signs. A sign awaiting approval looks like a freshly paired sign with no
+  content yet. Publish approved associations and display names on the retained `relay/R/displays` topic, separate
+  from settings.
   Persist the mapping from the central content revision to the BLE offer revision
   and fingerprint before reporting delivery. Require matching display evidence to advance application.
 - Implement Relay revoke as a separate despot confirmation requiring the device ID and a reason. Persist the
