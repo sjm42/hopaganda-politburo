@@ -6,151 +6,172 @@ port, use a shared MQTT broker over TLS, and upload backups automatically over H
 Internet-reachable. Standalone installations retain local authoring and settings. Managed devices keep cached policy
 during outages. The green button still checks in immediately over BLE. Relay restore stays local. A one-day-old
 Politburo snapshot is an acceptable recovery point. The VM holds all live authority, including revocations.
-The [decision record](decisions.md) settles the open design questions and takes precedence over older wording.
+The [decision record](decisions.md) settles the design questions and takes precedence over older wording.
 
 ## Starting point
 
 | Repository | Baseline for implementation |
 |---|---|
-| hopaganda | Public introduction and operator guides. The standalone 1.0.0 release is the documented hardware baseline. |
-| hopaganda-proto | Bounded v1 Content and Report codecs, managed revision comparison, JSON and BLE link support. The MQTT table is broader than deployed firmware. |
+| hopaganda | Public introduction and operator guides. |
+| hopaganda-proto | Bounded v1 Content and Report codecs, managed revision comparison, JSON, BLE link and display settings record. The managed MQTT payloads and device HTTPS interface are not yet specified. |
 | hopaganda-render | Shared typed-document renderer, E1002 profile, optional PNG and build-time branding. |
-| hopaganda-relay | Subscribes only to its own default `set`, `set/json` and `set/text`, assigns local revisions and publishes relay-level acceptance/status. It tracks stored and applied frames per sign locally and renders one common default. |
-| hopaganda-display | Bonded BLE check-in, durable frame storage, physical refresh and later reporting. Latest work also carries power state and relay settings. A reordered BLE `Hello` requires matching relay/display protocol builds. |
-| hopaganda-politburo | Design documents. The Linux service, database, HTTP routes and deployment artifacts are unimplemented. |
+| hopaganda-relay | Standalone relay 1.2.2 plus the USER button fix and recovery AP exit. Its portable core (`Relay<S>` over the `Store` trait, `Relay::mqtt`) builds and tests on Linux. |
+| hopaganda-display | Display 1.1.2: bonded BLE check-in, relay settings with local fields, maintenance on request, resumable BLE firmware. |
+| hopaganda-politburo | Design documents only. |
 
-The current checkout baseline is protocol and renderer 1.2.0, relay 1.2.2 and display 1.1.2. The latest bench
-record includes two displays on one relay. Record the sibling revisions and lockfiles again when starting the pilot
-build. The pilot is smaller than the fleet anticipated after a company-wide adoption: 4–7 sites with 2–6
-displays per site, usually 2–3. Use 20 relays and 100 displays as a host simulation target to leave room for
-growth. That target measures server and broker load only.
-[Updated checkout versions and Linux results](https://github.com/sjm42/hopaganda-proto/blob/master/development/milestones.md#2026-12-19--standalone-checkout-after-the-dependency-refresh)
+Standalone hardware checks that managed mode builds on have passed: settings handover, maintenance on request,
+replacement restore with identity takeover, and factory reset. Open: the display's 3.5 V low-battery rule and
+token-check timing. The pilot is smaller than the fleet anticipated after a company-wide adoption: 4–7 sites with
+2–6 displays per site, usually 2–3. Use 20 relays and 100 displays as a host simulation target for server and
+broker load. [Milestones](https://github.com/sjm42/hopaganda-proto/blob/master/development/milestones.md)
 
-## 0. Qualify relay TLS and PSRAM on the bench
+## Lanes and ownership
 
-- Start this work alongside the Linux service. Use ESP-IDF's mbedTLS with TLS 1.3 enabled for both managed
-  connections: ESP-MQTT for the broker and `esp_http_client` for device HTTPS. Prove MQTT against the stock broker
-  first and confirm TLS 1.3 in a handshake capture, then an HTTPS request to the self-signed device endpoint with the
-  first certificate captured for pinning. Put mbedTLS buffers in PSRAM and wait for the first successful SNTP sync.
-  NTP is available at the sites. Record internal heap, PSRAM and stack headroom while a BLE firmware transfer runs.
-  [Relay implementation spec](https://github.com/sjm42/hopaganda-relay/blob/master/notes/firmware-design.md#managed-tls-and-psram-implementation-spec)
-- Rehearse the manual relay update through its existing local web UI on the internal network. Verify one old
-  and one new sign against the release pair before migrating a site. Deliver sign firmware over the last
-  usable BLE link before changing its required protocol. The network team can arrange site access and reach
-  the relay Wi-Fi for maintenance. Use local sign maintenance Wi-Fi or USB if the BLE update route breaks.
-  [Rollout and fallback](deployment.md#firmware-rollout)
+Work runs in parallel lanes. Each repository has one writer at a time. A lane reads its siblings through local path
+dependencies and never edits them. A need in another repository goes to that lane's owner as a written request with
+a reproducer.
 
-## 1. Prove the write path and channel split on Linux
+| Lane | Repository | Starts | Depends on |
+|---|---|---|---|
+| A · Contracts | hopaganda-proto | Now | Decisions only |
+| B · Central service | hopaganda-politburo | Now, with phase 1A | Existing v1 Content and Report; lane A from phase 1B |
+| C · Relay firmware | hopaganda-relay | Now, with the TLS trial | Lane A before managed mode |
+| D · Display firmware | hopaganda-display | Phase 2 | Lane A's BLE managed flag |
 
-- Start one Rust 2024 binary on Debian. Use Tokio, Axum and server-rendered Tera templates packaged with the binary.
-  Use `thiserror` for typed failures, `anyhow` at process boundaries, `tracing` for structured logs and
-  `serde`/`serde_json` for JSON. Use a maintained MQTT 3.1.1 client and one shared RMQTT broker.
-- Use embedded Turso Database from the first migration, starting with the tested 0.8.4 release and a locked
-  local Rust dependency. Start with `turso` 0.8.4, the `pure-rust-crypto` feature and default features disabled.
-  Keep the database on the VM's local disk. Let one application task own writes and
-  snapshots. Use ordinary WAL mode, `synchronous=FULL`, and explicit foreign-key enforcement. Leave cloud
-  sync and experimental storage modes outside the pilot. Take daily local snapshots with `VACUUM INTO`, publish
-  only completed copies and restore-test them before installation. Turso 0.8.4 passed an outbox and snapshot
-  smoke test, including abrupt process exit before and after commit. Qualify migrations, restore and interrupted
-  writes with the actual Politburo schema.
-  [Turso 0.8.4 compatibility](https://github.com/tursodatabase/turso/blob/v0.8.4/COMPAT.md)
-- Require TLS 1.3 on both HTTPS listeners and HTTP/1.1 on both.
-  The broker runs stock and accepts TLS 1.3 and 1.2. Use rustls
-  with the maintained AWS-LC provider and standard TLS 1.3 suites. C libraries are acceptable where Rust offers
-  no mature equivalent. Use RustCrypto's Argon2id and SHA-256 crates for application password hashing and digests.
-  Keep HTTP/2 and TLS early data disabled. Verify that both managed relay client paths
-  negotiate TLS 1.3 with the broker and the device listener. [Debian runbook](install-debian.md)
-- Use `hopaganda-proto` for validation/encoding and `hopaganda-render` with `proto,png` for preview. Build the
-  durable content and config stores, edit-version checks, default assignment, outbox and two simulated relays.
-  Build the simulated relays on the relay crate's host-testable core so the simulator cannot drift from firmware.
-  Issue revisions as `max(now in ms, last + 1)` so a restored database issues higher revisions by itself.
-  Persist exact payload bytes and issued time so retries of a revision are identical. Coalesce obsolete entries,
-  publish in order per topic, and compare the acknowledged generation before clearing pending work.
-- Put device HTTPS routes on the configured nonstandard port. Give the despot UI and archive retrieval a separate
-  HTTPS listener with optional public exposure. Keep broker control endpoints private. Bootstrap the despot account
-  through the service CLI and exercise login and authenticated writes. A console password reset invalidates sessions.
-- Prove retained content/settings and progress reporting through the isolated MQTT owner. Test against a disposable
-  TLS broker with exact per-relay authentication and ACLs. Use an authenticated HTTPS request to compare
-  accepted revisions after enrollment or restore. Keep normal content, settings and credentials delivery over
-  MQTT. Run Politburo and the broker on one VM as one unit.
-  [Pilot MQTT mapping](https://github.com/sjm42/hopaganda-proto/blob/master/docs/mqtt.md#managed-pilot)
+During phase 0, lane A adds to `hopaganda-proto` without changing existing public APIs, so lanes B and C keep
+building. Lane C keeps the portable relay core's public surface stable while lane B's simulator uses it; a planned
+change is announced with the new signatures first.
 
-## 2. Enroll and prove managed authority on hardware
+## Phase 0 · Contracts (lane A)
 
-- Provision local infrastructure Wi-Fi and the device URL. Stage the first self-signed HTTPS certificate as a
-  candidate pin. Let the despot open a 15-minute window for new enrollment requests. Show the relay-generated
-  six-digit code on both GUIs. The despot compares the code and relay ID and clicks **OK** on the pending row.
-  Offer the relay's existing display names, Wi-Fi profiles and token hashes for import as initial central values.
-  Issue a 32-byte device HTTPS bearer token and a separate MQTT username and password to the approved pending
-  session. Store both hashed. Rotation is by re-enrollment in the pilot. Commit managed state and
-  the pin only after verifying both connections. Preserve the previous working mode on failure.
-  Use static broker accounts in early development, then connect a provisioning adapter to the approval workflow.
-- Preserve the last accepted central directive and settings through outages and restart. Disable policy changes
-  through the local editor, MQTT authoring and the physical recovery AP while managed. Keep diagnostics, emergency
-  connectivity repair and local archive restore. An explicit local decommission/reset is a separate workflow.
-- Reuse physical BLE pairing, submit the association over device HTTPS for Politburo approval and use the single
-  shared rendering for all approved E1002 signs. A sign awaiting approval looks like a freshly paired sign with no
-  content yet. Publish approved associations and display names on the retained `relay/R/displays` topic, separate
-  from settings.
-  Persist the mapping from the central content revision to the BLE offer revision
-  and fingerprint before reporting delivery. Require matching display evidence to advance application.
-- Implement Relay revoke as a separate despot confirmation requiring the device ID and a reason. Persist the
-  revocation in a small VM-local journal outside Turso. Deny MQTT and HTTPS credentials, then kick the live
-  session immediately using the broker's authenticated loopback API.
-  Keep an outstanding kick retryable, and report when disconnection is confirmed.
-- Use the green button for an immediate ordinary BLE visit. The relay can serve the latest approved state it has
-  without blocking on the Internet. On reconnect converge with central content and settings, and republish all
-  retained relay and display status. Test public egress, one or both transports down, a relay reboot, a broker
-  restart, a stale retained payload and a lost transfer.
-- Keep link/IP-based Wi-Fi profile failover. Retry MQTT and HTTPS independently on a working network. An optional
-  gateway ping is a diagnostic. Add bounded Wi-Fi-only recovery only if a reproducible local network stack fault
-  needs it, and keep whole-relay restarts for supervision failures.
+Write each contract as a protocol document with fictional test vectors, and as types and codecs in
+`hopaganda-proto` behind its `json` feature where JSON is the encoding. Proposed encodings: JSON for device HTTPS
+bodies and for the managed MQTT settings, association and status payloads; the existing v1 Postcard records for
+content (`relay/R/set`) and acceptance (`relay/R/reported`). Confirm them in the contract review.
 
-## 3. Enforce settings and prove fleet status
+1. **Device HTTPS interface** (`docs/device-api.md`): routes, bodies, status codes, limits, retries and
+   authentication for:
+   - enrollment request, pending poll and one-time credential collection,
+   - pending display pairing submission and its pending, approved or rejected reply,
+   - backup upload,
+   - revision check after enrollment or restore.
 
-- Give relay operating settings and one display policy per relay an independent central revision. Cover relay
-  time zone, reporting intervals, infrastructure Wi-Fi profiles and admin token hash, plus display power mode,
-  battery and USB check-in intervals, jitter, refresh policy and admin token hash. Displays inherit the relay's
-  WPA-Personal profiles. Keep infrastructure Wi-Fi distinct from advertised guest Wi-Fi. Stage a central Wi-Fi
-  change: keep the last working set and revert if the broker is unreachable within a bounded time. Report a local
-  emergency repair as a network override for the despot to adopt or replace.
-- Add a managed flag to the BLE Welcome settings flags. A managed display drops and locks local values and reports
-  an empty local-field mask. Use that mask and a matching fingerprint to confirm adoption. Update every sign to
-  managed-capable firmware over BLE before its relay switches to managed mode. Treat older firmware as
-  incompatible rather than silently accepting local precedence.
-- Change an interval while a sign is asleep. Use its last confirmed interval for failure detection until the new
-  settings are adopted. Include Auto power mode, jitter, stale retained reports and old local overrides in tests.
-- Add the editor, E1002 base-frame preview and site-grouped status tab. Summarize missing signs, pending content
-  and settings, connectivity and firmware versions against known-good baselines. Show observation times and
-  distinguish unknowns from faults. Verify the summary with the simulated fleet.
-- Remove a sign with the existing BLE **Remove** and physical removal, and mark it retired in Politburo. Per-sign
-  blank retirement and the lost or stolen sign-off are deferred to a later milestone.
+   Credentials: 32-byte bearer token for device HTTPS; separate MQTT username and password.
+2. **Managed MQTT payloads** (`docs/mqtt.md`):
+   - `relay/R/config`: relay settings, including Wi-Fi profiles and admin token hash, and the display defaults.
+   - `relay/R/displays`: approved associations and names.
+   - `relay/R/config/reported`: accepted revisions, errors and the Wi-Fi outcome.
+   - `relay/R/status` and `relay/R/availability`.
+   - `relay/R/display/D/status`: check-in, held fingerprint, local-field mask, timing source, last confirmed
+     content, observation time.
 
-## 4. Collect backups and make the pilot operable
+   Revisions are `max(now in Unix ms, last + 1)`. State the size limits.
+3. **BLE managed flag** (`docs/link.md`): Welcome settings flag 4, the display feature bit that announces support,
+   the locked-settings behaviour and the empty local-field mask as adoption evidence. Add vectors.
+4. **Relay managed-mode states** (`docs/enrollment.md`): standalone, pending, managed, managed offline, revoked
+   and decommissioned. Cover what is stored, what each state locks (editor, REST, MQTT authoring, recovery AP
+   writes), transitions, and how backup restore and factory reset interact with them.
 
-- Upload full relay archives automatically over HTTPS on enrollment and after durable changes to restorable
-  configuration or bonds. Coalesce changes, deduplicate identical archives, and retry the latest with bounded
-  backoff. Test interrupted uploads, identical retry after a lost response and reboots with an upload pending.
-  The despot can retrieve the file privately and set archive retention, which defaults to 30 days. Keep an
-  active relay's latest usable archive when pruning. Restore through the relay's local admin UI. A restore on new
-  hardware gives a functionally identical relay that reuses the archived credentials. Keeping the old unit off
-  the network is the operator's responsibility.
-- Deliver paste-ready installation and commissioning commands. Cover broker accounts and ACLs, HTTPS trust,
-  local network setup, device approval and display pairing. Verify them on a disposable VM and one relay.
-  Produce an operating manual for site staff, the despot and the host team. [Deployment plan](deployment.md)
-- Take daily Turso snapshots on the VM. Include the journal and other Politburo state in any host-managed VM
-  snapshot. Rehearse failed hardware replacement, stolen-device replacement and both kinds of server recovery.
-  Recover identity, credentials and BLE bonds from the local archive for failed hardware.
-  For lost or stolen hardware, revoke the old identity and enroll a replacement with fresh device credentials
-  and BLE pairings. The despot can give the new relay the same site, content and policy.
-  Replay the live journal after a database-only rollback. A full VM rollback calls for a manual despot review
-  of revocations since the restored point. Keep device access and publications fenced during recovery. Confirm
-  approvals, desired state and the highest accepted content and settings revisions before normal operation.
-  Firmware rollback must preserve managed restrictions or take the unit out of managed service first.
-- Document a clean compromise redeployment with replacement server keys and relay credentials, local re-enrollment
-  and exposure review for uploaded relay archives. Keep recovery from a normal outage separate from this procedure.
-- Add per-sign retirement, firmware distribution, automation and per-sign exceptions when deployment experience
-  calls for them.
+**Gate 0:** protocol tests pass with all features and without default features; vectors decode independently;
+the user reviews the documents. Lane B then implements phase 1B and lanes C and D start phase 2.
+
+## Phase 1 · Server core and relay TLS (parallel)
+
+### 1A · Write path on Linux (lane B, starts now)
+
+- One Rust 2024 binary for Debian. Tokio, Axum and server-rendered Tera templates packaged with the binary.
+  `thiserror` for typed failures, `anyhow` at process boundaries, `tracing` for structured logs and
+  `serde`/`serde_json` for JSON. A maintained MQTT 3.1.1 client.
+- Embedded Turso Database 0.8.4 from the first migration: `turso` with `pure-rust-crypto` and default features
+  disabled, locked. Keep it behind a thin storage layer. One task owns writes and snapshots. WAL mode,
+  `synchronous=FULL`, explicit foreign keys. No cloud sync or experimental storage modes. Daily `VACUUM INTO`
+  snapshots, published only when complete and restore-tested. Qualify migrations, restore and interrupted writes
+  with the real schema. [Turso 0.8.4 compatibility](https://github.com/tursodatabase/turso/blob/v0.8.4/COMPAT.md)
+- Two HTTPS listeners, operator and device, each TLS 1.3 only with HTTP/1.1, rustls with the AWS-LC provider,
+  no HTTP/2 or early data. In 1A the device listener serves only a health route. RustCrypto Argon2id for the
+  despot password and SHA-256 for digests. Bootstrap and reset the despot password through the CLI; a reset
+  invalidates sessions. Cookie sessions with CSRF protection.
+- Content API from the [service design](service.md#proposed-integration-contract): typed content validated with
+  `hopaganda-proto`, strong ETags with `If-Match`, identical submissions preserved, per-relay default assignment.
+  Preview with `hopaganda-render` (`proto,png`).
+- Durable outbox: exact payload bytes and issued time per revision, coalescing, per-topic order, acknowledged
+  generation compared before clearing. Rebuild retained state from the database after a broker restart.
+  Revisions are `max(now in ms, last + 1)`.
+- Publish v1 Content on retained `relay/R/set` and ingest `relay/R/reported`. Static per-relay broker accounts are
+  enough for 1A.
+- Relay simulator built on the relay crate's portable core (`Relay<S>`, an in-memory `Store`, `Relay::mqtt`), so it
+  cannot drift from firmware. Keep the adapter in one module. Run two relays in tests and the 20-relay, 100-display
+  load target as an explicit ignored test.
+- Integration tests against a disposable local broker are explicit and ignored by default.
+
+### 1B · Device interface and managed topics (lane B, after gate 0)
+
+- Device HTTPS routes per `device-api.md`. The enrollment window opens for 15 minutes from the operator GUI.
+- Publish `relay/R/config` and `relay/R/displays`; ingest the reports. The broker auth callback on loopback
+  (`/mqtt/auth`, `/mqtt/acl`) checks client ID, credentials and topic scope against the database.
+- Relay revoke: despot confirmation with relay ID and reason, VM-local append-only journal outside Turso,
+  credentials denied, live session kicked through RMQTT's loopback API, kick retryable and its state shown.
+
+### 1C · Relay TLS trial (lane C, starts now)
+
+Use ESP-IDF's mbedTLS with TLS 1.3 for both connections: ESP-MQTT and `esp_http_client`. Keep the trial out of
+the normal standalone paths. Connect to a stock RMQTT broker and confirm TLS 1.3 in a handshake capture. Make one
+HTTPS request to a self-signed endpoint with the first certificate captured in a verification callback. Put mbedTLS
+buffers in PSRAM. Require SNTP before opening either connection. Record internal heap, PSRAM, the largest free
+block and stack margins while a BLE firmware transfer runs. Treat a BLE controller assert as a failure.
+[Relay TLS spec](https://github.com/sjm42/hopaganda-relay/blob/master/notes/firmware-design.md#managed-tls-and-psram-implementation-spec)
+
+**Gate 1:** Politburo publishes content to simulated relays through a TLS broker and survives restarts. The relay
+completes both TLS connections on the board with recorded headroom.
+
+## Phase 2 · Managed mode on hardware (lanes B, C, D)
+
+- **Relay (C):** managed state machine and persistence, enrollment client with certificate pin, credential storage,
+  intake of `config` and `displays`, pending display pairings over HTTPS, status republish on every connect, locks
+  on local authoring and policy writes, staged Wi-Fi changes with revert, mapping from central content revision to
+  BLE offer revision and fingerprint. Diagnostics, emergency connectivity repair and local archive restore stay
+  available.
+- **Display (D):** the managed flag: drop and lock local values, lock the settings page, report an empty
+  local-field mask. Ship it to every display over BLE before its relay becomes managed.
+- **Politburo (B):** enrollment approval with the six-digit code and fingerprint, import of the relay's names,
+  Wi-Fi profiles and token hashes, display approvals, issued credentials, provisioning through the auth callback.
+- A pending display looks like a freshly paired display without content. The green button stays an ordinary BLE
+  visit and never waits for the Internet.
+- Test public egress, either or both transports down, relay reboot, broker restart, stale retained payloads, a
+  lost transfer and a TLS reconnect during a BLE firmware transfer.
+- Rehearse the release pair: relay update through its local web UI, display firmware over the last usable BLE
+  link before a protocol change, and one old and one new display. [Rollout and fallback](deployment.md#firmware-rollout)
+
+**Gate 2:** one bench relay and two displays enroll, receive central content and report applied frames, through
+a VM running Politburo and RMQTT from the [runbook](install-debian.md).
+
+## Phase 3 · Settings and fleet status
+
+- Central relay settings (time zone, reporting intervals, Wi-Fi profiles, admin token hash) and display policy (power
+  mode, battery and USB check-in, jitter, refresh, admin token hash), each with its own revision. Displays inherit
+  the relay's WPA-Personal profiles; warn when that leaves them none.
+- Adoption from the reported fingerprint and empty local-field mask. Use the last confirmed interval for missing-sign
+  deadlines until a change is adopted. Test Auto power mode, jitter, stale reports and old local overrides.
+- Editor, E1002 base-frame preview and site-grouped status: missing signs, pending content and settings,
+  connectivity and firmware versions against baselines, with observation times and unknowns shown as unknown.
+  Verify with the simulated fleet.
+- Remove a sign with the existing BLE **Remove** and mark it retired in Politburo.
+
+## Phase 4 · Backups and operations
+
+- Automatic archive upload after enrollment and restorable changes: coalesced, deduplicated, retried with backoff,
+  scoped to the relay. Despot-only download. Retention 30 days by default, keeping each active relay's latest.
+  Restore stays on the relay's admin UI. A restore on new hardware reuses the archived credentials; keeping the old
+  unit off the network is the operator's responsibility.
+- Paste-ready commissioning commands verified on a disposable VM and one relay. Operating manual for site staff,
+  the despot and the host team. [Deployment plan](deployment.md)
+- Rehearse failed-hardware replacement, stolen-relay replacement, a database-only restore with journal replay and a
+  full VM rollback with the despot's review. Document compromise redeployment.
+
+## Later
+
+Per-sign blank retirement and lost or stolen sign-off, firmware distribution through Politburo, automation and
+per-sign exceptions, when deployment experience calls for them.
 
 ## Acceptance checks
 
