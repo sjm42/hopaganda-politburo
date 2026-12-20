@@ -1,9 +1,9 @@
 # Install on Debian
 
 This runbook targets a clean Debian 13 VM with systemd and a sudo-capable build account. The broker steps build stock RMQTT 0.24.0
-with a TLS-only listener. Use a broker DNS name and a PEM certificate chain issued for it by your private CA.
-Relays receive that broker trust through enrollment. The device HTTPS leaf is pinned. Provide a separate
-operator HTTPS certificate or terminate operator HTTPS at nginx.
+with a TLS-only listener. RMQTT can use the same self-signed leaf as device HTTPS, or a leaf issued by a
+private broker CA. Relays receive broker trust through enrollment and pin the device HTTPS leaf separately.
+Provide a separate operator HTTPS certificate or terminate operator HTTPS at nginx.
 
 ## Configure UFW
 
@@ -182,8 +182,9 @@ relay's policy if the import leaves its Wi-Fi empty. After a relay confirms its 
 content through the operator API and approve its pending displays.
 [Operator API](service.md#phase-1a-api) · [Device interface](service.md#phase-1b-device-interface)
 
-For the example endpoints, enter `https://device.example.test:63749` on the relay when enrolling. Politburo
-hands out `mqtts://mqtt.example.test:62483` from its MQTT configuration unless a relay URI is set explicitly.
+For the shared certificate example, enter `https://device.example.test:63749` on the relay when enrolling.
+Politburo hands out `mqtts://device.example.test:62483` from its MQTT configuration unless a relay URI is set
+explicitly.
 
 ### Run the operator UI and API behind nginx
 
@@ -199,10 +200,10 @@ Omit both operator `certificate` and `key` for this mode, then restart Politburo
 browser login. The login and session cookies retain their `__Host-` names and `Secure` flags, so direct
 plain-HTTP access is unsuitable for browser login. [Secure cookie requirements](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes)
 
-**Keep TCP 63749 and 62483 direct to Politburo and RMQTT.** Use the dedicated self-signed leaf for device HTTPS
-and your private CA for MQTT. The Certbot certificate belongs only to nginx. A relay pins the exact device
-HTTPS leaf, so automatic leaf renewal on 63749 would break its pin. On 62483 relays verify the broker hostname
-against the private CA supplied at enrollment.
+**Keep TCP 63749 and 62483 direct to Politburo and RMQTT.** The Certbot certificate belongs only to nginx.
+A relay pins the exact device HTTPS leaf, so automatic leaf renewal on 63749 would break its pin. On 62483
+relays verify the broker hostname using the PEM supplied at enrollment. See the
+[shared certificate setup](#reuse-the-device-https-certificate-for-mqtt).
 
 Replace `politburo.example.test` with your operator DNS name everywhere below. Point its DNS records to the VM.
 Allow TCP 443 to nginx and TCP 80 for HTTP-01 validation and redirects in UFW and any upstream firewall.
@@ -282,7 +283,8 @@ to your own certificates. Keep device certificate replacement a separate, delibe
 
 ### Create the device HTTPS certificate
 
-Set the DNS name, IP address, or both to the exact device listener address in the relays' HTTPS URL.
+Set the DNS name, IP address, or both to the exact device listener address in the relays' HTTPS URL. If MQTT
+shares this certificate, use the same hostname on both ports or add the MQTT hostname as a second SAN.
 Restrict file access to the service account and host administrators. This block installs a self-signed
 ECDSA P-256 leaf with a 20-year validity period starting one day ago. Run it before enrollment on a host
 with a correct UTC clock. It stops if the certificate or key file already exists.
@@ -291,12 +293,14 @@ with a correct UTC clock. It stops if the certificate or key file already exists
 ```bash
 DEVICE_DNS=device.example.test  # Leave empty when the relays use only an IP address.
 DEVICE_IP=                    # Optional. Use an unbracketed IPv4 or IPv6 address.
+BROKER_DNS=                   # Optional second DNS name when MQTT uses this certificate.
 (
   set -eu
   umask 077
   test -n "$DEVICE_DNS$DEVICE_IP"
   case "$DEVICE_DNS" in *[!A-Za-z0-9.-]*) exit 1 ;; esac
   case "$DEVICE_IP" in *[!0-9A-Fa-f:.]*) exit 1 ;; esac
+  case "$BROKER_DNS" in *[!A-Za-z0-9.-]*) exit 1 ;; esac
   getent passwd politburo >/dev/null || sudo adduser --system --group --no-create-home politburo
   sudo install -d -o root -g politburo -m 0750 /etc/politburo
   sudo test ! -e /etc/politburo/device-fullchain.pem
@@ -327,6 +331,7 @@ subjectAltName = @names_for_relay
 OPENSSL
   if test -n "$DEVICE_DNS"; then printf 'DNS.1 = %s\n' "$DEVICE_DNS" >> device.cnf; fi
   if test -n "$DEVICE_IP"; then printf 'IP.1 = %s\n' "$DEVICE_IP" >> device.cnf; fi
+  if test -n "$BROKER_DNS"; then printf 'DNS.2 = %s\n' "$BROKER_DNS" >> device.cnf; fi
   start="$(date -u -d '1 day ago' '+%Y-%m-%d %H:%M:%S UTC')"
   not_before="$(date -u -d "$start" +%Y%m%d%H%M%SZ)"
   not_after="$(date -u -d "$start +20 years" +%Y%m%d%H%M%SZ)"
@@ -341,6 +346,10 @@ OPENSSL
   if test -n "$DEVICE_IP"; then
     openssl verify -check_ss_sig -purpose sslserver -CAfile device-fullchain.pem \
       -verify_ip "$DEVICE_IP" device-fullchain.pem
+  fi
+  if test -n "$BROKER_DNS"; then
+    openssl verify -check_ss_sig -purpose sslserver -CAfile device-fullchain.pem \
+      -verify_hostname "$BROKER_DNS" device-fullchain.pem
   fi
   sudo install -o root -g politburo -m 0640 device-key.pem /etc/politburo/device-key.pem
   sudo install -o root -g politburo -m 0640 device-fullchain.pem /etc/politburo/device-fullchain.pem
@@ -468,22 +477,37 @@ Expected version begins with `rmqtt/0.24.0`. [Rust installation](https://rust-la
 Keep the final deny rule and leave account provisioning to the Politburo callback. Use static accounts only
 with disposable tests. Configure `[broker_control].bind` and `[broker_control].management` to match the
 loopback addresses below. Set `[broker_control].relay_uri` if relays need a different broker endpoint than
-the service uses. The CA file in `[mqtt].ca` must verify the broker identity advertised to relays.
+the service uses. The PEM file in `[mqtt].ca` must verify both broker identities.
 
-Issue the MQTT server certificate from your private CA with a SAN for the broker DNS name. Keep the CA's
-signing key off the VM. Set the three input paths, then run the block. The certificate chain begins with
-the server leaf and contains any required intermediates. The server key must be usable by an unattended
-service. `BROKER_CA` is the public trust anchor Politburo uses and hands out at enrollment.
+### Reuse the device HTTPS certificate for MQTT
+
+On the same VM, RMQTT can serve the device HTTPS self-signed ECDSA P-256 certificate and key. Politburo
+hands out the exact public leaf in `mqtt.ca` during enrollment. ESP-MQTT trusts that self-signed leaf
+directly, while device HTTPS uses the enrolled SHA-256 pin. Keep `CA:FALSE`. Both broker hostnames,
+the one Politburo connects to and the one relays use, must match a SAN on the certificate.
+[Mbed TLS certificate verification](https://mbed-tls.readthedocs.io/projects/api/en/development/api/group/group__x509__module/)
+
+With one name for both listeners, set `[mqtt].host` to the device HTTPS hostname, `[mqtt].port` to
+`62483` and `[mqtt].ca` to `/etc/politburo/mqtt-ca.pem`. Omit `[broker_control].relay_uri` so enrollment
+uses the same host and port. The device HTTPS URL still uses port `63749`. An existing certificate with
+that hostname in its SAN can be used as-is.
+
+The block below defaults to the shared certificate. It installs files with each service's own permissions
+and puts only the public leaf into the MQTT trust file.
+
+To keep a separate broker certificate instead, point `BROKER_CERT` at the private-CA-issued broker chain
+(leaf first), `BROKER_KEY` at its key and `BROKER_CA` at the public CA certificate. Keep the CA signing
+key off the VM. In either case the server key must be usable by an unattended service.
 
 ```bash
-BROKER_CERT=/path/to/broker-fullchain.pem
-BROKER_KEY=/path/to/broker-key.pem
-BROKER_CA=/path/to/broker-ca.pem
+BROKER_CERT=/etc/politburo/device-fullchain.pem
+BROKER_KEY=/etc/politburo/device-key.pem
+BROKER_CA=/etc/politburo/device-fullchain.pem
 (
   set -eu
-  test -r "$BROKER_CERT"
-  test -r "$BROKER_KEY"
-  test -r "$BROKER_CA"
+  sudo test -r "$BROKER_CERT"
+  sudo test -r "$BROKER_KEY"
+  sudo test -r "$BROKER_CA"
   getent passwd rmqttd >/dev/null || sudo adduser --system --group --no-create-home rmqttd
   getent passwd politburo >/dev/null || sudo adduser --system --group --no-create-home politburo
   sudo install -d -o root -g rmqttd -m 0750 /etc/rmqtt /etc/rmqtt/plugins /etc/rmqtt/tls
@@ -494,10 +518,13 @@ BROKER_CA=/path/to/broker-ca.pem
 )
 ```
 
-For a routine broker leaf renewal under the same CA and hostname, install the new chain and key and restart
-RMQTT so it loads them. Relays can reconnect with their existing CA. If switching from a public CA or changing
-the private CA, coordinate re-enrollment so existing relays receive the new trust anchor. Restart Politburo
-after updating its broker CA file, then verify both Politburo and relay MQTT connections before commissioning.
+If relays are already enrolled with different MQTT trust, coordinate re-enrollment before switching.
+Restart RMQTT and Politburo after changing the broker certificate or trust file, then verify both clients
+can connect. Sharing also shares the private key. Replacing the shared leaf means updating both listeners
+and enrolling relays again for the new HTTPS pin and MQTT trust. With a separate broker CA, a new broker
+leaf for the same hostname under that CA can be deployed with an RMQTT restart and the existing relay trust.
+
+### Configure RMQTT listeners and callbacks
 
 Install these settings on a fresh VM. The only MQTT listener is TLS on TCP 62483, bound to IPv4. RMQTT's internal
 RPC and authenticated client-disconnect API are bound to loopback. Retained state lives in RAM and Politburo
@@ -647,8 +674,8 @@ With the broker DNS name and the trust certificate that will be installed on a r
 and confirm an anonymous MQTT connect is rejected. Run this from a relay-reachable network.
 
 ```bash
-BROKER_HOST=mqtt.example.net
-BROKER_CA=/path/to/broker-ca.pem
+BROKER_HOST=device.example.test  # Use the actual MQTT hostname.
+BROKER_CA=/path/to/mqtt-ca.pem   # The shared public leaf or the private broker CA.
 (
   set -eu
   openssl s_client -tls1_3 -connect "$BROKER_HOST:62483" -servername "$BROKER_HOST" \
