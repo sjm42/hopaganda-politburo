@@ -148,12 +148,14 @@ encoded bytes. The wire timestamp is UTC Unix seconds. The database keeps the co
 milliseconds and the MQTT outbox coalesces to the most recent revision per relay.
 
 `GET /api/v1/content/{id}/preview.png` renders the stored object using the built-in E1002 profile and assets.
-The response labels it `X-Hopaganda-Preview: reference`. A removal directive has no preview of its own.
+`POST /api/v1/content/preview.png` takes the same body as content creation and validates and renders an unsaved
+draft. Both PNG responses carry `X-Hopaganda-Preview: reference`. A removal directive has no standalone preview.
 
-Politburo records a relay acceptance only when the topic relay, reporting relay, target and current desired
-revision agree. Replayed acceptance does not refresh its first receipt time. Broker acknowledgement clears
-the matching outbox generation. Keep device acceptance separate from that acknowledgement and from panel
-application. The device port keeps `GET /health` and serves the managed routes below.
+Politburo records a relay acceptance when the topic relay, reporting relay and target agree and the revision was
+issued to that relay. A retained v1 report supplies the revision with an unknown observation time. A live v1
+report can supply a receipt time, and relay status can supply its own observation time. Broker acknowledgement
+records the published revision and clears the matching outbox generation. Panel application is reported through
+display status. The device port keeps `GET /health` and serves the managed routes below.
 
 ### Phase 1B device interface
 

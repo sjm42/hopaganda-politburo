@@ -15,6 +15,7 @@ The relay page shows delivery for content, settings and the approved display lis
 settings or display-list refusals reported by the relay.
 
 The [Debian runbook](docs/install-debian.md#build-and-set-up-politburo) covers TLS, RMQTT callbacks and recovery.
+The [local bench runbook](docs/bench.md) runs Politburo and RMQTT from a checkout without a system install.
 After dependencies are fetched, `cargo test --locked --offline` runs without a broker. The
 [opt-in broker and fleet tests](docs/install-debian.md#optional-integration-tests) exercise RMQTT and Linux
 simulators. Managed relay firmware and display enforcement are the next phase. [Implementation plan](docs/implementation-plan.md)

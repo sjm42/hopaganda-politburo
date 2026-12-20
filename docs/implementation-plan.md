@@ -192,6 +192,7 @@ Politburo now has a content library, template editor, draft E1002 preview and re
 The relay page compares the broker-acknowledged revision with reported relay acceptance for each stream. It shows
 the latest reported settings and display-list refusal, separates pending pairings and labels retained presence.
 The v1 content acceptance report has no refusal reason field.
+Use the [local bench runbook](bench.md) for checkout-based integration with RMQTT before the Gate 2 hardware run.
 
 ## Phase 3 · Settings and fleet status
 

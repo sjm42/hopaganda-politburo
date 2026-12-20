@@ -15,7 +15,10 @@ mod simulator;
 #[cfg(test)]
 mod tests;
 
-use std::path::PathBuf;
+use std::{
+    io::{BufRead, Read},
+    path::PathBuf,
+};
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
@@ -48,9 +51,15 @@ enum Command {
 
 #[derive(Subcommand)]
 enum Admin {
-    Bootstrap,
+    Bootstrap {
+        /// Read one password line from standard input instead of prompting on the terminal.
+        #[arg(long)]
+        password_stdin: bool,
+    },
     ResetPassword,
-    AddRelay { id: DeviceId },
+    AddRelay {
+        id: DeviceId,
+    },
 }
 
 #[derive(Deserialize)]
@@ -100,11 +109,23 @@ async fn main() -> Result<()> {
 async fn administer(storage: &Storage, action: Admin) -> Result<()> {
     let reset = matches!(action, Admin::ResetPassword);
     match action {
-        Admin::Bootstrap | Admin::ResetPassword => {
-            let password = rpassword::prompt_password("Despot password: ")?;
-            let again = rpassword::prompt_password("Repeat password: ")?;
-            ensure!(password == again, "passwords differ");
-            drop(again);
+        Admin::Bootstrap { .. } | Admin::ResetPassword => {
+            let password = if matches!(action, Admin::Bootstrap { password_stdin: true }) {
+                let mut line = String::new();
+                std::io::stdin().lock().take(259).read_line(&mut line)?;
+                if line.ends_with('\n') {
+                    line.pop();
+                    if line.ends_with('\r') {
+                        line.pop();
+                    }
+                }
+                line
+            } else {
+                let password = rpassword::prompt_password("Despot password: ")?;
+                let again = rpassword::prompt_password("Repeat password: ")?;
+                ensure!(password == again, "passwords differ");
+                password
+            };
             let hash = tokio::task::spawn_blocking(move || auth::hash_password(&password)).await??;
             storage.call(move |db| Box::pin(db.set_password(hash, reset))).await?;
         }
