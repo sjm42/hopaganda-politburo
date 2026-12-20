@@ -12,5 +12,6 @@
 - Added relay management pages, independent retained settings and display streams, and observed delivery status.
 - Added RMQTT authentication and ACL callbacks, durable revocation and verified disconnect retries.
 - Validate the device HTTPS leaf at startup and document the relay-compatible ECDSA P-256 certificate.
+- Style the operator GUI with the relay's Hopaganda branding, responsive layouts and clearer management forms.
 
 No software release yet. This repository versions independently of the wire protocol.

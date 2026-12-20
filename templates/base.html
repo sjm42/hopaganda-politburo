@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Hopaganda Politburo{% endblock title %}</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+  <link rel="stylesheet" href="/assets/operator.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="app">
+    <header class="masthead">
+      <a class="brand" href="/" aria-label="Hopaganda Politburo home">
+        <img src="/assets/logo.png" alt="Hopaganda" width="1200" height="560">
+      </a>
+      {% if navigation %}
+      <form method="post" action="/logout">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button type="submit">Sign out</button>
+      </form>
+      {% endif %}
+    </header>
+    {% if navigation %}
+    <nav class="tabs" aria-label="Operator navigation">
+      <a href="/"{% if navigation == "overview" %} aria-current="page"{% endif %}>Overview</a>
+      <a href="/manage"{% if navigation == "relays" %} aria-current="page"{% elif navigation == "relay-detail" %} aria-current="true"{% endif %}>Relay management</a>
+    </nav>
+    {% endif %}
+    <main id="main">
+      {% block content %}{% endblock content %}
+    </main>
+  </div>
+</body>
+</html>

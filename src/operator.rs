@@ -64,6 +64,7 @@ async fn index(State(app): State<Operator>, headers: HeaderMap) -> Result<Html<S
         })
         .await?;
     let mut context = view(&checked);
+    context.insert("navigation", "relays");
     context.insert("window_open", &(window > now));
     context.insert("enrollments", &enrollments);
     context.insert("relays", &relays);
@@ -395,6 +396,7 @@ fn verify(app: &Operator, headers: &HeaderMap, submitted: &str) -> Result<()> {
 fn view(session: &Session) -> Context {
     let mut context = Context::new();
     context.insert("csrf", &session.csrf);
+    context.insert("navigation", "relay-detail");
     context
 }
 

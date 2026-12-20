@@ -1,18 +1,11 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Hopaganda Politburo</title>
-</head>
-<body>
-  <main>
+{% extends "base.html" %}
+{% block content %}
+  <header class="page-heading">
     <h1>Hopaganda Politburo</h1>
-    <p><a href="/manage">Relay management</a></p>
-    <form method="post" action="/logout">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button>Sign out</button>
-    </form>
-  </main>
-</body>
-</html>
+  </header>
+  <section class="panel" aria-labelledby="relay-management">
+    <h2 id="relay-management">Relay management</h2>
+    <p>Enroll relays, review display pairings, and manage relay settings and firmware.</p>
+    <div class="actions"><a class="button primary" href="/manage">Manage relays</a></div>
+  </section>
+{% endblock content %}

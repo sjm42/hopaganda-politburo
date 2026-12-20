@@ -1,10 +1,14 @@
-<!doctype html>
-<html lang="en">
-<head><meta charset="utf-8"><title>Firmware stored · Hopaganda Politburo</title></head>
-<body><main>
-<h1>Firmware stored</h1>
-<p>{{ firmware.model }} · {{ firmware.version }} · {{ firmware.size }} bytes</p>
-<p>SHA-256 <code>{{ firmware.digest }}</code></p>
-<p><a href="/manage">Relay management</a></p>
-</main></body>
-</html>
+{% extends "base.html" %}
+{% block title %}Firmware stored · Hopaganda Politburo{% endblock title %}
+{% block content %}
+  <header class="page-heading"><h1>Firmware stored</h1></header>
+  <section class="panel" aria-label="Uploaded firmware">
+    <h2>{{ firmware.model }} · {{ firmware.version }}</h2>
+    <p class="hint">{{ firmware.size }} bytes</p>
+    <dl class="fingerprint">
+      <dt>SHA-256</dt>
+      <dd><code>{{ firmware.digest }}</code></dd>
+    </dl>
+    <div class="actions"><a class="button primary" href="/manage#firmware">Return to firmware</a></div>
+  </section>
+{% endblock content %}

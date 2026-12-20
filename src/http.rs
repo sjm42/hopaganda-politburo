@@ -31,6 +31,7 @@ pub(crate) struct Operator {
 pub fn operator(storage: Storage, auth: Auth, setup: Option<crate::operator::Setup>) -> Result<Router> {
     let mut templates = Tera::default();
     templates.add_raw_templates([
+        ("base.html", include_str!("../templates/base.html")),
         ("login.html", include_str!("../templates/login.html")),
         ("operator.html", include_str!("../templates/operator.html")),
         ("manage.html", include_str!("../templates/manage.html")),
@@ -54,6 +55,33 @@ pub fn operator(storage: Storage, auth: Auth, setup: Option<crate::operator::Set
         .route("/", get(home))
         .route("/login", get(login_page).post(login))
         .route("/logout", post(logout))
+        .route(
+            "/assets/operator.css",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+                    include_str!("../templates/operator.css"),
+                )
+            }),
+        )
+        .route(
+            "/assets/logo.png",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "image/png")],
+                    include_bytes!("../images/hopaganda-logo.png").as_slice(),
+                )
+            }),
+        )
+        .route(
+            "/assets/favicon.svg",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "image/svg+xml")],
+                    include_str!("../images/favicon.svg"),
+                )
+            }),
+        )
         .merge(api)
         .merge(crate::operator::routes())
         .with_state(state)
@@ -68,7 +96,10 @@ async fn operator_headers(request: Request, next: Next) -> Response {
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),
+        HeaderValue::from_static(
+            "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; \
+             frame-ancestors 'none'; base-uri 'none'",
+        ),
     );
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
@@ -98,7 +129,12 @@ async fn authorize_api(State(auth): State<Auth>, mut request: Request, next: Nex
 
 async fn home(State(app): State<Operator>, headers: HeaderMap) -> Result<Response> {
     match app.auth.session(&headers) {
-        Ok(session) => Ok(page(&app, "operator.html", &session.csrf)?.into_response()),
+        Ok(session) => {
+            let mut context = Context::new();
+            context.insert("csrf", &session.csrf);
+            context.insert("navigation", "overview");
+            Ok(Html(app.templates.render("operator.html", &context)?).into_response())
+        }
         Err(Error::Unauthenticated) => Ok(Redirect::to("/login").into_response()),
         Err(error) => Err(error),
     }
@@ -106,7 +142,9 @@ async fn home(State(app): State<Operator>, headers: HeaderMap) -> Result<Respons
 
 async fn login_page(State(app): State<Operator>) -> Result<Response> {
     let csrf = auth::random_token()?;
-    let mut response = page(&app, "login.html", &csrf)?.into_response();
+    let mut context = Context::new();
+    context.insert("csrf", &csrf);
+    let mut response = Html(app.templates.render("login.html", &context)?).into_response();
     set_cookie(&mut response, LOGIN_COOKIE, &csrf, 600)?;
     Ok(response)
 }
@@ -142,12 +180,6 @@ async fn logout(State(app): State<Operator>, headers: HeaderMap, Form(form): For
     let mut response = Redirect::to("/login").into_response();
     set_cookie(&mut response, SESSION_COOKIE, "", 0)?;
     Ok(response)
-}
-
-fn page(app: &Operator, template: &str, csrf: &str) -> Result<Html<String>> {
-    let mut context = Context::new();
-    context.insert("csrf", csrf);
-    Ok(Html(app.templates.render(template, &context)?))
 }
 
 fn set_cookie(response: &mut Response, name: &str, value: &str, max_age: u64) -> Result<()> {

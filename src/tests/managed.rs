@@ -279,6 +279,7 @@ async fn enrollment_window_replacement_collect_confirm_and_expiry() {
     assert_eq!(index.status(), StatusCode::OK);
     let index = String::from_utf8(body(index).await).unwrap();
     assert!(index.contains("482915") && index.contains("Fictional-Wi-Fi") && index.contains("workshop"));
+    assert!(index.contains(r#"href="/manage" aria-current="page""#));
     assert!(!index.contains("fictional-test-wifi-password"));
     let path = format!("/manage/enrollments/{RELAY_A}");
     let stale = format!(
@@ -601,7 +602,10 @@ async fn firmware_upload_assignment_scope_history_and_ranges() {
         request(&gui, "POST", "/manage/firmware", &upload_headers, bytes)
     };
     let relay_hash = hex::encode(Sha256::digest(&relay));
-    assert_eq!(upload(relay.clone()).await.status(), StatusCode::OK);
+    let uploaded = upload(relay.clone()).await;
+    assert_eq!(uploaded.status(), StatusCode::OK);
+    let confirmation = String::from_utf8(body(uploaded).await).unwrap();
+    assert!(confirmation.contains("/assets/operator.css") && confirmation.contains(&relay_hash));
     let mut wrong = relay.clone();
     wrong[12] = 0;
     assert_eq!(upload(wrong).await.status(), StatusCode::BAD_REQUEST);

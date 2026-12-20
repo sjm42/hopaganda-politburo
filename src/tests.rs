@@ -312,6 +312,50 @@ async fn session(app: &Router) -> (String, String) {
 }
 
 #[tokio::test]
+async fn operator_branding_is_embedded_and_served_only_on_operator_port() {
+    let dir = tempdir().unwrap();
+    let (store, _) = Storage::open(dir.path(), false).await.unwrap();
+    let app = http::operator(store.clone(), Auth::new(PHC.clone()).unwrap(), None).unwrap();
+    let device = crate::device::Api::new(store, managed::broker_access()).router();
+    let login = request(&app, "GET", "/login", &[], "").await;
+    let csp = login.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+    for directive in [
+        "default-src 'none'",
+        "style-src 'self'",
+        "img-src 'self'",
+        "form-action 'self'",
+    ] {
+        assert!(csp.split("; ").any(|entry| entry == directive));
+    }
+    let html = String::from_utf8(body(login).await).unwrap();
+    assert!(html.contains("Sign in to Politburo"));
+    assert!(!html.contains("Sign out"));
+    for (path, media_type, prefix) in [
+        ("/assets/operator.css", "text/css; charset=utf-8", b":root".as_slice()),
+        ("/assets/logo.png", "image/png", b"\x89PNG\r\n\x1a\n".as_slice()),
+        ("/assets/favicon.svg", "image/svg+xml", b"<svg ".as_slice()),
+    ] {
+        assert!(html.contains(path));
+        let response = request(&app, "GET", path, &[], "").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], media_type);
+        assert_eq!(response.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert!(body(response).await.starts_with(prefix));
+        assert_eq!(
+            request(&device, "GET", path, &[], "").await.status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    let (cookie, csrf) = session(&app).await;
+    let home = request(&app, "GET", "/", &[("cookie", &cookie)], "").await;
+    assert_eq!(home.status(), StatusCode::OK);
+    let html = String::from_utf8(body(home).await).unwrap();
+    assert!(html.contains(r#"href="/" aria-current="page""#));
+    assert!(html.contains(r#"action="/logout""#) && html.contains(&csrf));
+}
+
+#[tokio::test]
 async fn operator_api_contract() {
     let dir = tempdir().unwrap();
     let (store, _) = Storage::open(dir.path(), false).await.unwrap();

@@ -7,6 +7,9 @@ edit policy, assign firmware, and revoke access. The content API versions typed 
 E1002 PNGs. Politburo queues updates during broker outages and rebuilds retained content, settings and display
 lists when it reconnects.
 
+The operator GUI uses the relay's Hopaganda branding and adapts to phone and desktop screens. The service embeds
+its templates, stylesheet, logo and icon in the binary.
+
 The [Debian runbook](docs/install-debian.md#build-and-set-up-politburo) covers TLS, RMQTT callbacks and recovery.
 After dependencies are fetched, `cargo test --locked --offline` runs without a broker. The
 [opt-in broker and fleet tests](docs/install-debian.md#optional-integration-tests) exercise RMQTT and Linux

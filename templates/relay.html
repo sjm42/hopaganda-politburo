@@ -1,72 +1,165 @@
-<!doctype html>
-<html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Relay {{ id }} · Hopaganda Politburo</title></head>
-<body><main>
-<p><a href="/manage">Relay management</a></p>
-<h1>Relay {{ id }}</h1>
-{% if no_personal %}<p><strong>Displays have no WPA-Personal profile for maintenance Wi-Fi.</strong></p>{% endif %}
-<h2>Settings and firmware</h2>
-<form method="post" action="/manage/relays/{{ id }}">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  <p><label>Time zone <input name="time_zone" value="{{ settings.time_zone }}"></label></p>
-  <p><label>Hostname <input name="hostname" value="{{ settings.hostname }}"></label></p>
-  <p><label>NTP server <input name="ntp" value="{{ settings.ntp }}"></label></p>
-  <p><label>OLED timeout (seconds)
-    <input type="number" name="oled_timeout_s" min="0" max="86400" value="{{ settings.oled_timeout_s }}"></label></p>
-  <p><label>Heartbeat (seconds)
-    <input type="number" name="heartbeat_s" min="10" max="3600" value="{{ settings.heartbeat_s }}"></label></p>
-  <p><label>Telemetry (seconds)
-    <input type="number" name="telemetry_s" min="60" max="86400" value="{{ settings.telemetry_s }}"></label></p>
-  <p><label>Wi-Fi profiles (JSON)<br><textarea name="wifi" rows="8" cols="72">{{ wifi }}</textarea></label><br>
-     Leave a password empty to keep it for the same SSID and username.</p>
-  <p><label>Display defaults (JSON)<br>
-     <textarea name="display_defaults" rows="8" cols="72">{{ defaults }}</textarea></label></p>
-  <p><label>Replace relay admin token <input type="password" name="admin_token" autocomplete="new-password"></label>
-     <label><input type="checkbox" name="clear_admin" value="1"> Clear relay admin token</label></p>
-  <p><label>Replace display admin token
-    <input type="password" name="display_admin_token" autocomplete="new-password"></label>
-    <label><input type="checkbox" name="clear_display_admin" value="1"> Clear display admin token</label></p>
-  <p><label>Relay image <select name="relay_firmware"><option value="">Keep running image</option>
-    {% for file in files %}{% if file.kind == "relay" %}
-    <option value="{{ file.digest }}"
-      {% if settings.relay_firmware and settings.relay_firmware.sha256 == file.digest %}selected{% endif %}>
-      {{ file.version }} · {{ file.digest }}</option>{% endif %}{% endfor %}
-    </select></label></p>
-  <p><label>Display package <select name="display_firmware"><option value="">Offer no package</option>
-    {% for file in files %}{% if file.kind == "display" %}
-    <option value="{{ file.digest }}"
-      {% if settings.display_firmware and settings.display_firmware.sha256 == file.digest %}selected{% endif %}>
-      {{ file.model }} · {{ file.version }} · {{ file.digest }}</option>{% endif %}{% endfor %}
-    </select></label></p>
-  <button>Save relay policy</button>
-</form>
-<h2>Display pairings</h2>
-{% for display in displays %}
-<form method="post" action="/manage/relays/{{ id }}/displays/{{ display.display }}">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  <p>{{ display.display }} · {{ display.model }} · {{ display.firmware }} · {{ display.decision }}
-    <label>Name <input name="name" value="{{ display.name }}"></label>
-    <button name="decision" value="approve">{% if display.decision == "approved" %}Save name{% else %}Approve{% endif %}</button>
-    <button name="decision" value="reject">Reject</button></p>
-</form>
-{% endfor %}
-<h2>Observations</h2>
-{% for row in status %}
-<p>{{ row.topic }} · {% if row.observed_ms %}{{ row.observed_ms }} UTC milliseconds{% else %}time unknown{% endif %}
-   {% if row.prior %}· retained evidence{% endif %}{% if row.applied %}· last applied {{ row.applied }}{% endif %}</p>
-<pre>{{ row.payload_text }}</pre>
-{% endfor %}
-<h2>Recover publication</h2>
-<form method="post" action="/manage/relays/{{ id }}/unfence">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  <label>Confirm relay ID <input name="confirm" required></label><button>Clear fence</button>
-</form>
-<h2>Revoke access</h2>
-<form method="post" action="/manage/relays/{{ id }}/revoke">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  <label>Confirm relay ID <input name="confirm" required></label>
-  <label>Reason <input name="reason" maxlength="256" required></label>
-  <button>Revoke relay</button>
-</form>
-</main></body></html>
+{% extends "base.html" %}
+{% block title %}Relay {{ id }} · Hopaganda Politburo{% endblock title %}
+{% block content %}
+  <header class="page-heading">
+    <div class="row">
+      <h1>Relay <span class="device-id">{{ id }}</span></h1>
+      <nav class="section-links" aria-label="On this page">
+        <a href="#policy">Policy</a>
+        <a href="#pairings">Pairings</a>
+        <a href="#observations">Observations</a>
+        <a href="#recovery">Recovery</a>
+      </nav>
+    </div>
+  </header>
+  {% if no_personal %}
+  <p class="notice">Displays have no WPA-Personal profile for maintenance Wi-Fi.</p>
+  {% endif %}
+
+  <section class="panel" id="policy" aria-labelledby="policy-title">
+    <h2 id="policy-title">Relay policy</h2>
+    <form class="stack" method="post" action="/manage/relays/{{ id }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <fieldset>
+        <legend>Settings</legend>
+        <div class="fields">
+          <label>Time zone <input name="time_zone" value="{{ settings.time_zone }}"></label>
+          <label>Hostname <input name="hostname" value="{{ settings.hostname }}"></label>
+          <label>NTP server <input name="ntp" value="{{ settings.ntp }}"></label>
+          <label>OLED timeout (seconds)
+            <input type="number" name="oled_timeout_s" min="0" max="86400" value="{{ settings.oled_timeout_s }}">
+          </label>
+          <label>Heartbeat (seconds)
+            <input type="number" name="heartbeat_s" min="10" max="3600" value="{{ settings.heartbeat_s }}">
+          </label>
+          <label>Telemetry (seconds)
+            <input type="number" name="telemetry_s" min="60" max="86400" value="{{ settings.telemetry_s }}">
+          </label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Wi-Fi and display defaults</legend>
+        <div class="fields wide-fields">
+          <div>
+            <label>Wi-Fi profiles (JSON)
+              <textarea name="wifi" rows="8" spellcheck="false" aria-describedby="wifi-help">{{ wifi }}</textarea>
+            </label>
+            <small id="wifi-help">Leave a password empty to keep it for the same SSID and username.</small>
+          </div>
+          <label>Display defaults (JSON)
+            <textarea name="display_defaults" rows="8" spellcheck="false">{{ defaults }}</textarea>
+          </label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Admin tokens</legend>
+        <div class="fields wide-fields">
+          <div class="stack">
+            <label>Replace relay admin token
+              <input type="password" name="admin_token" autocomplete="new-password">
+            </label>
+            <label class="check"><input type="checkbox" name="clear_admin" value="1"> Clear relay admin token</label>
+          </div>
+          <div class="stack">
+            <label>Replace display admin token
+              <input type="password" name="display_admin_token" autocomplete="new-password">
+            </label>
+            <label class="check"><input type="checkbox" name="clear_display_admin" value="1"> Clear display admin token</label>
+          </div>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Firmware assignment</legend>
+        <div class="fields wide-fields">
+          <label>Relay image
+            <select name="relay_firmware"><option value="">Keep running image</option>
+              {% for file in files %}{% if file.kind == "relay" %}
+              <option value="{{ file.digest }}"
+                {% if settings.relay_firmware and settings.relay_firmware.sha256 == file.digest %}selected{% endif %}>
+                {{ file.version }} · {{ file.digest }}</option>
+              {% endif %}{% endfor %}
+            </select>
+          </label>
+          <label>Display package
+            <select name="display_firmware"><option value="">Offer no package</option>
+              {% for file in files %}{% if file.kind == "display" %}
+              <option value="{{ file.digest }}"
+                {% if settings.display_firmware and settings.display_firmware.sha256 == file.digest %}selected{% endif %}>
+                {{ file.model }} · {{ file.version }} · {{ file.digest }}</option>
+              {% endif %}{% endfor %}
+            </select>
+          </label>
+        </div>
+      </fieldset>
+      <div class="actions"><button type="submit" class="primary">Save relay policy</button></div>
+    </form>
+  </section>
+
+  <section class="panel" id="pairings" aria-labelledby="pairings-title">
+    <h2 id="pairings-title">Display pairings</h2>
+    {% if displays %}
+    <ul class="records">
+      {% for display in displays %}
+      <li>
+        <div class="record-heading">
+          <h3 class="device-id">{{ display.display }}</h3>
+          <span class="badge kind{% if display.decision == 'approved' %} on{% elif display.decision == 'rejected' %} danger{% else %} warn{% endif %}">{{ display.decision }}</span>
+        </div>
+        <p class="hint">{{ display.model }} · {{ display.firmware }}</p>
+        <form class="compact-form" method="post" action="/manage/relays/{{ id }}/displays/{{ display.display }}">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <label>Name <input name="name" value="{{ display.name }}"></label>
+          <div class="actions">
+            <button type="submit" class="primary" name="decision" value="approve">{% if display.decision == "approved" %}Save name{% else %}Approve{% endif %}</button>
+            <button type="submit" name="decision" value="reject">Reject</button>
+          </div>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="hint">No display pairings.</p>
+    {% endif %}
+  </section>
+
+  <section class="panel" id="observations" aria-labelledby="observations-title">
+    <h2 id="observations-title">Observations</h2>
+    {% if status %}
+    <ul class="records">
+      {% for row in status %}
+      <li>
+        <div class="record-heading">
+          <h3><code>{{ row.topic }}</code></h3>
+          {% if row.prior %}<span class="badge">Retained evidence</span>{% endif %}
+        </div>
+        <p class="hint">{% if row.observed_ms %}{{ row.observed_ms }} UTC milliseconds{% else %}Time unknown{% endif %}
+          {% if row.applied %}· Last applied {{ row.applied }}{% endif %}</p>
+        <pre tabindex="0" aria-label="Reported payload">{{ row.payload_text }}</pre>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="hint">No observations received.</p>
+    {% endif %}
+  </section>
+
+  <div class="columns" id="recovery">
+    <section class="panel" aria-labelledby="recover-title">
+      <h2 id="recover-title">Recover publication</h2>
+      <form class="stack" method="post" action="/manage/relays/{{ id }}/unfence">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Confirm relay ID <input name="confirm" required></label>
+        <div class="actions"><button type="submit">Clear fence</button></div>
+      </form>
+    </section>
+    <section class="panel danger-panel" aria-labelledby="revoke-title">
+      <h2 id="revoke-title">Revoke access</h2>
+      <form class="stack" method="post" action="/manage/relays/{{ id }}/revoke">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Confirm relay ID <input name="confirm" required></label>
+        <label>Reason <input name="reason" maxlength="256" required></label>
+        <div class="actions"><button type="submit" class="danger-button">Revoke relay</button></div>
+      </form>
+    </section>
+  </div>
+{% endblock content %}
