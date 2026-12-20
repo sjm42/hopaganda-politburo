@@ -2,10 +2,11 @@ state_dir = "/var/lib/politburo"
 backup_retention_days = 30
 
 [operator]
-# Operator GUI and API. For remote access, tunnel over SSH or bind to a private management address.
+# Operator GUI and API. Use HTTPS here for an SSH tunnel or direct access on a management network.
 bind = "127.0.0.1:65317"
 certificate = "/etc/politburo/operator-fullchain.pem"
 key = "/etc/politburo/operator-key.pem"
+# With nginx terminating HTTPS on this VM, omit both certificate and key. Keep the loopback bind above.
 
 [device]
 # Relay HTTPS API.

@@ -1,9 +1,9 @@
 # Reference deployment on Debian
 
-One shared MQTT broker serves all sites. Relays open outbound connections to MQTT over TLS and to the Politburo
-device HTTPS listener. A separate HTTPS port serves the operator GUI and API. Among the HTTPS listeners, only the device
-port needs site or Internet exposure. Operator exposure is optional and private by default. Keep broker-to-service
-control endpoints private. [Service design](service.md) · [Paste-ready Debian runbook](install-debian.md)
+One shared MQTT broker serves all sites. Relays open outbound connections directly to MQTT over TLS and to the
+Politburo device HTTPS listener. A separate operator listener serves the GUI and API. It supports TLS directly
+or loopback HTTP behind nginx on the same VM. Keep broker-to-service control endpoints private.
+[Service design](service.md) · [Paste-ready Debian runbook](install-debian.md)
 
 The Linux service implements the device interface, managed MQTT topics and broker callbacks. Use the
 [Debian runbook](install-debian.md#build-and-set-up-politburo) for installation and recovery. Hardware managed
@@ -16,10 +16,11 @@ mode still requires the coordinated firmware rollout.
    Give each a service identity and
    persistent storage for database, certificates and backups. Keep the application database and broker control
    endpoints off public listeners.
-2. Give device HTTPS a stable DNS name and configured TCP port, 63749 by default. Bind operator HTTPS
-   separately on 65317 for access through a tunnel or management network. Give MQTT a stable DNS name and TLS
-   port, 62483 in the Debian setup. Test DNS, time, MQTT and device HTTPS from a relay network.
-   [Debian UFW setup](install-debian.md#configure-ufw)
+2. Give device HTTPS a stable DNS name and configured TCP port, 63749 by default. Use operator TLS on 65317
+   for access through a tunnel or on a management network. With nginx, both operator TLS fields are omitted
+   and the HTTP backend stays on loopback. Browser cookies still require HTTPS. Give MQTT a stable DNS name
+   and TLS port, 62483 in the Debian setup. Test DNS, time, MQTT and device HTTPS from a relay network.
+   [Debian UFW setup](install-debian.md#configure-ufw) · [nginx setup](install-debian.md#run-the-operator-ui-and-api-behind-nginx)
 3. Put request size, concurrency, time and rate limits on public routes. New enrollment requests are closed by
    default and accepted for 15 minutes after the despot opens enrollment. This gates the application route only.
    The device listener and its authenticated backup and recovery routes keep running. Device credentials scope
@@ -52,15 +53,17 @@ the full fingerprint. Check the exact deployment certificate on the ESP32-S3 bef
 [Certificate runbook](install-debian.md#create-the-device-https-certificate) ·
 [Relay TLS trial](https://github.com/sjm42/hopaganda-relay/blob/acf408a457d7c50a027964b248d506689a86f56d71b36f9329d338c2b8d9f2a7/notes/firmware-design.md#tls-trial-results-2026-12-20)
 
-Require TLS 1.3 and HTTP/1.1 on both HTTPS ports. Build Axum with the HTTP/1 feature, advertise HTTP/1.1 in ALPN
-and run Hyper's HTTP/1 connection path. Keep early data and protocol upgrades off. Test TLS 1.3 acceptance and
+Require TLS 1.3 and HTTP/1.1 on direct Politburo HTTPS listeners. Build Axum with the HTTP/1 feature, advertise
+HTTP/1.1 in ALPN and run Hyper's HTTP/1 connection path. Keep early data and protocol upgrades off. Test TLS 1.3 acceptance and
 TLS 1.2 refusal from a relay network. Update pilot relays locally before enrollment. Record handshake results
 and memory headroom for both managed connections with the mbedTLS build while a BLE firmware transfer runs.
 Check certificate validity dates and
 require SNTP before opening either managed connection. NTP is available at the sites. Test a cold boot with NTP
 unavailable and then restored, and verify that the local web UI and BLE check-in work while waiting.
 
-The deployment uses a pinned self-signed leaf and accepts redeployment after a compromise. Replace device TLS
+The deployment uses a pinned self-signed device leaf, a private CA for MQTT and a separate browser-facing
+certificate for nginx. Use a matching broker hostname and distribute its CA to Politburo and enrolled relays.
+Replace device TLS
 trust through deliberate local re-enrollment. Keep the existing pin on a mismatch and surface a diagnostic.
 For commissioning over a public path, the despot can compare the full device certificate fingerprint on the two
 GUIs. The six-digit code identifies the pending relay request. The fingerprint verifies the TLS server identity.

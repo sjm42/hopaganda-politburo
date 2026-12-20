@@ -42,7 +42,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Start the operator and device HTTPS listeners and MQTT publisher.
+    /// Start the operator listener, device HTTPS listener and MQTT publisher.
     Serve,
     /// Manage the despot account and Phase 1A relay inventory with the service stopped.
     Admin {
@@ -72,19 +72,19 @@ struct Config {
     state_dir: PathBuf,
     #[serde(default = "backup_retention_days")]
     backup_retention_days: u32,
-    operator: tls::Listener,
-    device: tls::Listener,
+    operator: tls::OperatorListener,
+    device: tls::DeviceListener,
     mqtt: mqtt::Broker,
     broker_control: broker::Control,
 }
 
 impl Config {
-    fn https_binds(&self) -> Result<(SocketAddr, SocketAddr)> {
+    fn listener_binds(&self) -> Result<(SocketAddr, SocketAddr)> {
         let operator = self.operator.bind.unwrap_or(DEFAULT_OPERATOR_BIND);
         let device = self.device.bind.unwrap_or(DEFAULT_DEVICE_BIND);
         ensure!(
             operator.port() > 0 && device.port() > 0 && operator.port() != device.port(),
-            "operator and device HTTPS require different nonzero ports"
+            "operator and device listeners require different nonzero ports"
         );
         Ok((operator, device))
     }
@@ -157,9 +157,9 @@ async fn administer(storage: &Storage, action: Admin) -> Result<()> {
 }
 
 async fn serve(config: Config) -> Result<()> {
-    let (operator_bind, device_bind) = config.https_binds()?;
-    let (device_listener, device_tls, fingerprint) = config.device.open_device(device_bind).await?;
+    let (operator_bind, device_bind) = config.listener_binds()?;
     let (operator_listener, operator_tls) = config.operator.open(operator_bind).await?;
+    let (device_listener, device_tls, fingerprint) = config.device.open_device(device_bind).await?;
     let broker = config.mqtt.options()?;
     let central = config.mqtt.central_account()?;
     let broker_access = config.mqtt.device_access(config.broker_control.relay_uri.clone())?;
@@ -182,9 +182,10 @@ async fn serve(config: Config) -> Result<()> {
     let device = device::Api::new(storage.clone(), broker_access).router();
     let callbacks = broker::callbacks(storage.clone(), central);
     let mut terminate = signal(SignalKind::terminate())?;
-    tracing::info!(operator = %operator_bind, device = %device_bind, "HTTPS listeners ready");
+    let operator_scheme = if operator_tls.is_some() { "https" } else { "http" };
+    tracing::info!(operator = %operator_bind, operator_scheme, device = %device_bind, "Politburo listeners ready");
     let result = tokio::select! {
-        result = tls::serve(operator_listener, operator_tls, operator) => result.context("operator listener stopped"),
+        result = serve_operator(operator_listener, operator_tls, operator) => result.context("operator listener stopped"),
         result = tls::serve(device_listener, device_tls, device) => result.context("device listener stopped"),
         result = axum::serve(callback, callbacks) => result.context("broker callback listener stopped"),
         result = management.run(storage.clone()) => result.context("broker revocation worker stopped"),
@@ -199,4 +200,16 @@ async fn serve(config: Config) -> Result<()> {
     drop(storage);
     owner.await?;
     result
+}
+
+async fn serve_operator(
+    listener: tokio::net::TcpListener,
+    acceptor: Option<tokio_rustls::TlsAcceptor>,
+    router: axum::Router,
+) -> Result<()> {
+    if let Some(acceptor) = acceptor {
+        tls::serve(listener, acceptor, router).await
+    } else {
+        Ok(axum::serve(listener, router).await?)
+    }
 }

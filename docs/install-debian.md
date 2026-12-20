@@ -1,9 +1,9 @@
 # Install on Debian
 
 This runbook targets a clean Debian 13 VM with systemd and a sudo-capable build account. The broker steps build stock RMQTT 0.24.0
-with a TLS-only listener. Use a broker DNS name and a PEM certificate chain and key issued for it. Relays receive that
-broker trust through enrollment. The device HTTPS certificate and the operator HTTPS certificate are separate
-deployment inputs.
+with a TLS-only listener. Use a broker DNS name and a PEM certificate chain issued for it by your private CA.
+Relays receive that broker trust through enrollment. The device HTTPS leaf is pinned. Provide a separate
+operator HTTPS certificate or terminate operator HTTPS at nginx.
 
 ## Configure UFW
 
@@ -11,17 +11,19 @@ Apply the firewall before starting Politburo or RMQTT. This is the inbound port 
 configuration and the broker setup in this runbook. If you change a listener port, use the actual port in UFW
 and in any VM-provider firewall or router port forward.
 
-Politburo has two HTTPS listeners. The operator listener serves both the web GUI and the operator API
-(`/api/v1`). The device listener serves the relay API (`/device/v1`) and `/health`. The usual UFW rules
-allow relay traffic to device HTTPS and MQTT. Operator traffic reaches the loopback listener through SSH
-or uses an explicit management-network rule.
+Politburo has separate operator and device listeners. The operator listener serves the web GUI and operator
+API (`/api/v1`). The device HTTPS listener serves the relay API (`/device/v1`) and `/health`. The usual
+relay rules allow device HTTPS and MQTT. With nginx, allow web traffic to nginx and keep the operator
+backend on loopback.
 
 | TCP port | Listener | Where to allow it |
 |---|---|---|
 | 22 or your SSH port | SSH | Your management IP or VPN subnet |
+| 80 | nginx HTTP | Public for Certbot HTTP-01 and HTTPS redirects when using nginx |
+| 443 | nginx HTTPS | Operator clients when using nginx |
 | 63749 | Device HTTPS API | Relay networks |
 | 62483 | RMQTT over TLS | Relay networks |
-| 65317 | Operator HTTPS GUI and API | Loopback by default. Use an SSH tunnel or a private management network. |
+| 65317 | Operator GUI and API backend | Loopback only with nginx or SSH. Direct HTTPS can bind to a private management address. |
 | 9090, 6060, 5363 | Politburo callbacks, RMQTT management and RMQTT RPC | Loopback only |
 | 1883 | Plaintext MQTT | Closed |
 
@@ -87,7 +89,7 @@ sudo ufw show added
 
 Repeat the two relay rules for each relay network. If relays have changing public addresses and need direct
 Internet access, use `RELAY_CIDR=0.0.0.0/0` for those two rules. Keep SSH restricted to your management sources.
-Keep the operator listener on `127.0.0.1:65317` for SSH tunneling or use the
+Keep the operator listener on `127.0.0.1:65317` with nginx or SSH tunneling, or use the
 [private operator listener](#allow-direct-operator-access-over-a-management-vpn) below. Keep the three broker
 control listeners bound to loopback.
 
@@ -103,9 +105,10 @@ sudo ufw status numbered
 
 ### Allow direct operator access over a management VPN
 
-For SSH tunneling, keep the default loopback bind and use the SSH rule already in place. For direct VPN access,
-set `[operator].bind` to the VM's VPN address on port 65317, use an operator certificate that matches the
-URL clients will use, and allow that listener only from the management subnet. Replace both example addresses.
+For SSH tunneling to Politburo's own HTTPS listener, keep the default loopback bind and use the SSH rule already
+in place. For direct VPN access, set `[operator].bind` to the VM's VPN address on port 65317, configure
+`[operator].certificate` and `[operator].key` for the URL clients will use, and allow the listener only from
+the management subnet. Replace both example addresses.
 
 ```bash
 MANAGEMENT_CIDR=192.0.2.0/24
@@ -116,7 +119,8 @@ sudo ufw allow in proto tcp from "$MANAGEMENT_CIDR" to "$OPERATOR_IP" port "$OPE
 
 ### Verify firewall access
 
-For the default operator binding, run this from your workstation, using your SSH host and port. Open
+For direct operator HTTPS on the default loopback binding, run this from your workstation using your SSH host and
+port. Open
 `https://localhost:65317` if the operator certificate covers `localhost` and your browser trusts it. If the
 certificate uses a DNS name, resolve that name to `127.0.0.1` on your workstation and use it in the URL.
 
@@ -160,8 +164,9 @@ cargo test --locked --offline
 
 Install the binary and a copy of [the example configuration](../politburo.example.toml). Use the installation
 and systemd commands below, with `target/release/hopaganda-politburo` as the binary and the edited copy as the
-configuration. Provide separate operator and device certificate/key paths, with private key access restricted
-to the service account. Keep the operator address private unless it needs wider exposure.
+configuration. The device listener always needs its own certificate and key. Configure both operator TLS files
+for direct HTTPS or omit both for [nginx](#run-the-operator-ui-and-api-behind-nginx). Keep private key access
+restricted to the services that load them.
 Set the MQTT host to the DNS name in its certificate, install the trusted broker CA and put the Politburo account
 password in the configured password file, readable only by the service account and host administrators.
 The service verifies the broker over TLS 1.3 and keeps accepting operator edits during broker outages.
@@ -179,6 +184,101 @@ content through the operator API and approve its pending displays.
 
 For the example endpoints, enter `https://device.example.test:63749` on the relay when enrolling. Politburo
 hands out `mqtts://mqtt.example.test:62483` from its MQTT configuration unless a relay URI is set explicitly.
+
+### Run the operator UI and API behind nginx
+
+On the same VM, configure `[operator]` as follows. Keep the `[device]` and `[mqtt]` sections pointed at their
+own endpoints and trust files.
+
+```toml
+[operator]
+bind = "127.0.0.1:65317"
+```
+
+Omit both operator `certificate` and `key` for this mode, then restart Politburo. Use the nginx HTTPS URL for
+browser login. The login and session cookies retain their `__Host-` names and `Secure` flags, so direct
+plain-HTTP access is unsuitable for browser login. [Secure cookie requirements](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes)
+
+**Keep TCP 63749 and 62483 direct to Politburo and RMQTT.** Use the dedicated self-signed leaf for device HTTPS
+and your private CA for MQTT. The Certbot certificate belongs only to nginx. A relay pins the exact device
+HTTPS leaf, so automatic leaf renewal on 63749 would break its pin. On 62483 relays verify the broker hostname
+against the private CA supplied at enrollment.
+
+Replace `politburo.example.test` with your operator DNS name everywhere below. Point its DNS records to the VM.
+Allow TCP 443 to nginx and TCP 80 for HTTP-01 validation and redirects in UFW and any upstream firewall.
+Leave TCP 65317 on loopback. If you publish an AAAA record, add `listen [::]:80;` to each HTTP block below
+before requesting the certificate and `listen [::]:443 ssl;` to the final HTTPS block.
+
+```bash
+sudo apt-get install -y nginx certbot python3-certbot-nginx
+sudo ufw allow 80/tcp comment 'nginx HTTP and ACME'
+sudo ufw allow 443/tcp comment 'nginx operator HTTPS'
+```
+
+If Certbot already manages the operator certificate, use the existing certificate paths in the final site below.
+Otherwise, start with this HTTP-only site in `/etc/nginx/sites-available/politburo` for certificate issuance.
+
+```nginx
+server {
+    listen 80;
+    server_name politburo.example.test;
+    location / { return 404; }
+}
+```
+
+```bash
+sudo ln -s /etc/nginx/sites-available/politburo /etc/nginx/sites-enabled/politburo
+sudo nginx -t
+sudo systemctl reload nginx
+sudo certbot certonly --nginx -d politburo.example.test
+```
+
+Replace the site with the following config. The 10 MiB nginx limit leaves room for multipart uploads of relay
+images (about 3.4 MB) and display packages (about 1.4 MB). Politburo enforces its own firmware limits.
+
+```nginx
+server {
+    listen 80;
+    server_name politburo.example.test;
+    location / { return 308 https://politburo.example.test$request_uri; }
+}
+
+server {
+    listen 443 ssl;
+    server_name politburo.example.test;
+    ssl_certificate /etc/letsencrypt/live/politburo.example.test/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/politburo.example.test/privkey.pem;
+    ssl_protocols TLSv1.3;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+
+    client_max_body_size 10m;
+    client_body_timeout 60s;
+    location / {
+        proxy_pass http://127.0.0.1:65317;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 120s;
+        proxy_read_timeout 120s;
+    }
+}
+```
+
+```bash
+sudo nginx -t
+sudo systemctl reload nginx
+curl -fsS -o /dev/null -w '%{http_code}\n' https://politburo.example.test/login
+sudo certbot renew --dry-run
+```
+
+Sign in through the public HTTPS URL and verify the firmware upload form. Keep a Certbot deploy hook that
+reloads nginx when its certificate renews. Politburo in loopback HTTP mode needs no renewal hook. Retire any
+Certbot hook that copies certificates into the RMQTT or device HTTPS paths when switching those endpoints
+to your own certificates. Keep device certificate replacement a separate, deliberate re-enrollment procedure.
+[Certbot deploy hooks](https://eff-certbot.readthedocs.io/en/stable/using.html#renewing-certificates) ·
+[nginx proxy directives](https://nginx.org/en/docs/http/ngx_http_proxy_module.html)
 
 ### Create the device HTTPS certificate
 
@@ -370,24 +470,34 @@ with disposable tests. Configure `[broker_control].bind` and `[broker_control].m
 loopback addresses below. Set `[broker_control].relay_uri` if relays need a different broker endpoint than
 the service uses. The CA file in `[mqtt].ca` must verify the broker identity advertised to relays.
 
-Set the two input paths, then run the block. The certificate chain begins with the server certificate. The private
-key must be usable by an unattended service. Keep the trust certificate handed to relays separate from these files.
+Issue the MQTT server certificate from your private CA with a SAN for the broker DNS name. Keep the CA's
+signing key off the VM. Set the three input paths, then run the block. The certificate chain begins with
+the server leaf and contains any required intermediates. The server key must be usable by an unattended
+service. `BROKER_CA` is the public trust anchor Politburo uses and hands out at enrollment.
 
 ```bash
 BROKER_CERT=/path/to/broker-fullchain.pem
 BROKER_KEY=/path/to/broker-key.pem
+BROKER_CA=/path/to/broker-ca.pem
 (
   set -eu
   test -r "$BROKER_CERT"
   test -r "$BROKER_KEY"
+  test -r "$BROKER_CA"
   getent passwd rmqttd >/dev/null || sudo adduser --system --group --no-create-home rmqttd
   getent passwd politburo >/dev/null || sudo adduser --system --group --no-create-home politburo
   sudo install -d -o root -g rmqttd -m 0750 /etc/rmqtt /etc/rmqtt/plugins /etc/rmqtt/tls
   sudo install -d -o root -g politburo -m 0750 /etc/politburo
   sudo install -o root -g rmqttd -m 0640 "$BROKER_CERT" /etc/rmqtt/tls/fullchain.pem
   sudo install -o root -g rmqttd -m 0640 "$BROKER_KEY" /etc/rmqtt/tls/key.pem
+  sudo install -o root -g politburo -m 0640 "$BROKER_CA" /etc/politburo/mqtt-ca.pem
 )
 ```
+
+For a routine broker leaf renewal under the same CA and hostname, install the new chain and key and restart
+RMQTT so it loads them. Relays can reconnect with their existing CA. If switching from a public CA or changing
+the private CA, coordinate re-enrollment so existing relays receive the new trust anchor. Restart Politburo
+after updating its broker CA file, then verify both Politburo and relay MQTT connections before commissioning.
 
 Install these settings on a fresh VM. The only MQTT listener is TLS on TCP 62483, bound to IPv4. RMQTT's internal
 RPC and authenticated client-disconnect API are bound to loopback. Retained state lives in RAM and Politburo

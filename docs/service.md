@@ -42,7 +42,7 @@ relay. Keep per-display assignments and per-display settings overrides outside t
 |---|---|
 | MQTT over TLS | Retained content, operational settings including Wi-Fi credentials and token hashes, approved associations, device presence, delivery and configuration reports. Explicit small, typed commands can be added later with IDs and expiry. |
 | Device HTTPS on a configured nonstandard port | Enrollment and approval, credential issue, pending display pairings, automatic relay backup uploads, the revision check after a restore and firmware downloads for relays and their displays. |
-| Operator HTTPS on a separate port | Despot GUI, pending enrollment approval, operator API and archive retrieval. Exposure beyond the management network is optional. |
+| Separate operator listener | Despot GUI, pending enrollment approval, operator API and archive retrieval. Direct HTTPS or loopback HTTP behind HTTPS nginx. |
 | BLE | Physical pairing, settings, content, firmware and status between each relay and its own signs |
 
 MQTT and device HTTPS must be reachable by relays, including from sites using the public Internet. The operator
@@ -53,8 +53,9 @@ The despot compares them with the relay's local GUI and clicks **OK**. Only the 
 collect operational credentials. When enrollment is closed, backup uploads and other enrolled operations continue
 on the same HTTPS listener. [Enrollment](https://github.com/sjm42/hopaganda-proto/blob/master/docs/enrollment.md) · [Deployment](deployment.md)
 
-Require TLS 1.3 on the device and operator HTTPS listeners. The stock broker accepts TLS 1.3 and 1.2, and relays
-negotiate TLS 1.3 with it. Serve both HTTPS listeners with HTTP/1.1.
+Require TLS 1.3 on the device listener and when Politburo terminates operator HTTPS. The stock broker accepts
+TLS 1.3 and 1.2, and relays negotiate TLS 1.3 with it. Serve both Politburo listeners with HTTP/1.1. In operator
+loopback HTTP mode, nginx terminates browser HTTPS and the session cookies remain Secure.
 Use rustls with the AWS-LC provider and its standard TLS 1.3 suites on the server. Keep early data disabled.
 Use Rust libraries for application-side password hashing and digests. The relay uses ESP-IDF's mbedTLS with TLS
 1.3 for both connections. Qualify the exact certificates and protocols on the relay before deployment.

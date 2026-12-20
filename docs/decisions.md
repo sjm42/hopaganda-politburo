@@ -103,7 +103,8 @@ same evidence and it does not move a sign's last-seen time.
 
 ## TLS versions (D11)
 
-- Politburo's device and operator HTTPS listeners accept TLS 1.3 only.
+- Politburo's direct HTTPS listeners accept TLS 1.3 only. The operator listener can use loopback HTTP behind
+  an HTTPS proxy on the same VM.
 - The broker runs stock RMQTT 0.24.0. Its rustls safe defaults enable TLS 1.3 and TLS 1.2, and no setting or Cargo
   feature removes TLS 1.2, so refusing it would need a source change. We do not make one.
 - Relays offer TLS 1.3, so managed MQTT negotiates TLS 1.3. TLS 1.2 under rustls offers only forward-secret AEAD

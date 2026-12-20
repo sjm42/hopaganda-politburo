@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use rustls::{ClientConfig, ProtocolVersion, RootCertStore, SupportedProtocolVersion, crypto::aws_lc_rs};
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
-use crate::tls;
+use crate::{Config, auth::Auth, http, storage::Storage, tls};
 
 pub(super) fn write_certificates(dir: &Path) -> (PathBuf, PathBuf) {
     let identities = vec!["localhost".to_string(), "127.0.0.1".to_string()];
@@ -13,6 +13,66 @@ pub(super) fn write_certificates(dir: &Path) -> (PathBuf, PathBuf) {
     std::fs::write(&cert_path, cert.pem()).unwrap();
     std::fs::write(&key_path, signing_key.serialize_pem()).unwrap();
     (cert_path, key_path)
+}
+
+#[tokio::test]
+async fn operator_listener_accepts_tls_or_loopback_http_and_refuses_incomplete_settings() {
+    let temp = tempfile::tempdir().unwrap();
+    let (cert, key) = write_certificates(temp.path());
+    let mut config: toml::Value = toml::from_str(include_str!("../../politburo.example.toml")).unwrap();
+    config["operator"]["certificate"] = cert.to_str().unwrap().into();
+    config["operator"]["key"] = key.to_str().unwrap().into();
+    let parse = |value: &toml::Value| -> Config { value.clone().try_into().unwrap() };
+    let bind = "127.0.0.1:0".parse().unwrap();
+    let (_, tls) = parse(&config).operator.open(bind).await.unwrap();
+    assert!(tls.is_some());
+
+    for field in ["certificate", "key"] {
+        let mut incomplete = config.clone();
+        incomplete["operator"].as_table_mut().unwrap().remove(field);
+        let error = incomplete.try_into::<Config>().err().unwrap();
+        assert!(error.to_string().contains("[operator].certificate and [operator].key"));
+
+        let mut missing = config.clone();
+        missing["device"].as_table_mut().unwrap().remove(field);
+        assert!(missing.try_into::<Config>().is_err(), "device must require {field}");
+    }
+
+    let operator = config["operator"].as_table_mut().unwrap();
+    operator.remove("certificate");
+    operator.remove("key");
+    operator.remove("bind");
+    let config = parse(&config);
+    assert_eq!(config.listener_binds().unwrap().0.to_string(), "127.0.0.1:65317");
+    for address in ["0.0.0.0:0", "[::]:0", "192.0.2.10:0"] {
+        let error = config.operator.open(address.parse().unwrap()).await.err().unwrap();
+        let message = error.to_string();
+        assert!(message.contains("requires a loopback bind"), "{message}");
+        assert!(message.contains("password and session cookies would cross the network unencrypted"));
+    }
+
+    let (listener, tls) = config.operator.open(bind).await.unwrap();
+    assert!(tls.is_none());
+    let address = listener.local_addr().unwrap();
+    let (storage, owner) = Storage::open(temp.path(), false).await.unwrap();
+    let router = http::operator(storage, Auth::new(super::PHC.clone()).unwrap(), None).unwrap();
+    let server = tokio::spawn(crate::serve_operator(listener, tls, router));
+    let response = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .get(format!("http://{address}/login"))
+        .header("Host", "politburo.example.test")
+        .header("X-Forwarded-Proto", "https")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let cookie = response.headers()[reqwest::header::SET_COOKIE].to_str().unwrap();
+    assert!(cookie.starts_with("__Host-politburo-login=") && cookie.contains("; Secure;"));
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+    owner.await.unwrap();
 }
 
 #[tokio::test]

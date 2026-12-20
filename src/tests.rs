@@ -49,7 +49,7 @@ fn deployment_ports_match_the_example_and_remain_configurable() {
 
     let check = |config: toml::Value, operator: &str, device: &str, mqtt| {
         let config: crate::Config = config.try_into().unwrap();
-        let (operator_bind, device_bind) = config.https_binds().unwrap();
+        let (operator_bind, device_bind) = config.listener_binds().unwrap();
         assert_eq!(operator_bind.to_string(), operator);
         assert_eq!(device_bind.to_string(), device);
         assert_eq!(config.mqtt.options().unwrap().broker_address().1, mqtt);

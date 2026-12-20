@@ -24,29 +24,71 @@ use x509_parser::{extensions::GeneralName, oid_registry::OID_SIG_ED25519, parse_
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Listener {
-    pub bind: Option<SocketAddr>,
-    pub certificate: PathBuf,
-    pub key: PathBuf,
+struct OperatorFields {
+    bind: Option<SocketAddr>,
+    certificate: Option<PathBuf>,
+    key: Option<PathBuf>,
 }
 
-impl Listener {
-    pub async fn open(&self, bind: SocketAddr) -> Result<(TcpListener, TlsAcceptor)> {
-        bind_https(bind, server_config(&self.certificate, &self.key)?).await
-    }
+#[derive(Deserialize)]
+#[serde(try_from = "OperatorFields")]
+pub struct OperatorListener {
+    pub bind: Option<SocketAddr>,
+    tls_files: Option<(PathBuf, PathBuf)>,
+}
 
+impl TryFrom<OperatorFields> for OperatorListener {
+    type Error = &'static str;
+
+    fn try_from(fields: OperatorFields) -> Result<Self, Self::Error> {
+        let tls_files = match (fields.certificate, fields.key) {
+            (Some(cert), Some(key)) => Some((cert, key)),
+            (None, None) => None,
+            _ => return Err("[operator].certificate and [operator].key must be set together or both omitted"),
+        };
+        Ok(Self {
+            bind: fields.bind,
+            tls_files,
+        })
+    }
+}
+
+impl OperatorListener {
+    pub async fn open(&self, bind: SocketAddr) -> Result<(TcpListener, Option<TlsAcceptor>)> {
+        let acceptor = match &self.tls_files {
+            Some((cert, key)) => Some(TlsAcceptor::from(server_config(cert, key)?)),
+            None => {
+                ensure!(
+                    bind.ip().is_loopback(),
+                    "plain HTTP for [operator] requires a loopback bind; the despot password and session cookies \
+                     would cross the network unencrypted"
+                );
+                None
+            }
+        };
+        let listener = TcpListener::bind(bind)
+            .await
+            .with_context(|| format!("bind operator listener on {bind}"))?;
+        Ok((listener, acceptor))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceListener {
+    pub bind: Option<SocketAddr>,
+    certificate: PathBuf,
+    key: PathBuf,
+}
+
+impl DeviceListener {
     pub async fn open_device(&self, bind: SocketAddr) -> Result<(TcpListener, TlsAcceptor, String)> {
         let (config, pin) = device_config(&self.certificate, &self.key)?;
-        let (listener, acceptor) = bind_https(bind, config).await?;
-        Ok((listener, acceptor, pin))
+        let listener = TcpListener::bind(bind)
+            .await
+            .with_context(|| format!("bind device HTTPS on {bind}"))?;
+        Ok((listener, TlsAcceptor::from(config), pin))
     }
-}
-
-async fn bind_https(bind: SocketAddr, config: Arc<ServerConfig>) -> Result<(TcpListener, TlsAcceptor)> {
-    let listener = TcpListener::bind(bind)
-        .await
-        .with_context(|| format!("bind HTTPS on {bind}"))?;
-    Ok((listener, TlsAcceptor::from(config)))
 }
 
 fn certificates(path: &Path) -> Result<Vec<CertificateDer<'static>>> {
