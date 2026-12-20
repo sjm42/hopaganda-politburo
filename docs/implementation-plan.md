@@ -230,6 +230,10 @@ the relay and display firmware rollout catches up.
 - Rehearse failed-hardware replacement, stolen-relay replacement, a database-only restore with journal replay and a
   full VM rollback with the despot's review. Document compromise redeployment.
 
+The [operating manual](operator.md) and [database-only restore procedure](install-debian.md#database-only-restore)
+are available for the pilot. Review and rehearse the procedures on the bench. Qualify RMQTT 0.25.0 once it includes
+the Will ACL fix, including a rerun of the broker integration suite.
+
 ## Later
 
 Per-sign blank retirement and lost or stolen sign-off, staged firmware rollout across relays, automation and

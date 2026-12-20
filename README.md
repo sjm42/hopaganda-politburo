@@ -30,6 +30,8 @@ After dependencies are fetched, `cargo test --locked --offline` runs without a b
 [opt-in broker and fleet tests](docs/install-debian.md#optional-integration-tests) exercise RMQTT and Linux
 simulators. Managed relay firmware and display enforcement are the next phase. [Implementation plan](docs/implementation-plan.md)
 
+[Operating manual](docs/operator.md) covers commissioning, content, status, retirement and replacement.
+
 | Guide | Purpose |
 |---|---|
 | [Implementation plan](docs/implementation-plan.md) | Pilot scope, implementation sequence and acceptance checks |

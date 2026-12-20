@@ -147,6 +147,39 @@ database and its associated files together if moving them aside for recovery. Ca
 files and the live revocation journal stay in the state directory. A database with enrolled relays requires
 its journal to start. [Deployment and recovery](deployment.md#local-and-host-recovery)
 
+### Database-only restore
+
+Rehearse this with a disposable copy first. Schedule a maintenance window, verify the snapshot, and restrict
+relay access to device HTTPS and MQTT while reviewing the restored state. Stop Politburo and the installed
+broker. Restarting the broker clears its RAM-only retained state, including topics created after the snapshot.
+
+```bash
+(
+  set -eu
+  state=/var/lib/politburo
+  snapshot="$state/manual-snapshot.db"
+  sudo test -f "$snapshot"
+  sudo systemctl stop politburo.service rmqttd.service
+  rescue="$(sudo mktemp -d "$state/pre-restore.XXXXXXXX")"
+  for name in politburo.db politburo.db-wal politburo.db-shm politburo.db-journal; do
+    if sudo test -e "$state/$name"; then
+      sudo mv -- "$state/$name" "$rescue/"
+    fi
+  done
+  sudo install -o politburo -g politburo -m 0600 "$snapshot" "$state/politburo.db"
+  sudo systemctl start rmqttd.service politburo.service
+)
+```
+
+Use the configured state directory and select the completed snapshot. Keep the live `revocations.jsonl`,
+`firmware/` and `backups/` in place. The rescue directory holds the displaced database and its sidecars.
+Review the restored defaults, pairings and retired displays against operational records before reopening relay
+access. A record created after the snapshot may need to be reapplied. Confirm earlier revocations still deny
+credentials. Review the service logs for MQTT reconnect and retained rebuild. After reopening relay access,
+verify each relay's revision check, publication and acceptance, then confirm display check-ins and applied
+frames. If a relay is fenced because it holds a newer revision, resolve the policy or credentials before clearing
+the fence. Verify archive and firmware files referenced by the snapshot are still available.
+
 ## Install RMQTT 0.24.0
 
 Install prerequisites. `mosquitto-clients` provides test clients. Build as an unprivileged user with a current
@@ -177,11 +210,8 @@ toolchain and CMake.
 (
   set -eu
   work="$(mktemp -d)"
-  git clone --depth 1 --branch 0.24.0 https://github.com/rmqtt/rmqtt.git "$work/rmqtt"
-  cd "$work/rmqtt"
-  test "$(git rev-parse HEAD)" = 7a8fd788701ffbee2afd2cd5a02c793f6e7b0f68
-  cargo +stable build --release --locked -p rmqttd
-  sudo install -m 0755 target/release/rmqttd /usr/local/bin/rmqttd
+  cargo +stable install rmqttd --version 0.24.0 --locked --root "$work"
+  sudo install -m 0755 "$work/bin/rmqttd" /usr/local/bin/rmqttd
   /usr/local/bin/rmqttd --version
 )
 ```

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add an operating manual and a database-only restore procedure. Document the pilot broker Will ACL gap.
+
 - Mark approved displays retired after BLE removal, preserving their observations and auditing the action.
 - Flag overdue display check-ins using the last fingerprint-confirmed cadence and its maximum jitter.
 

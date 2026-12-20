@@ -37,6 +37,11 @@ mode still requires the coordinated firmware rollout.
    Retained broker content is a projection of the database.
    [Turso 0.8.4 compatibility](https://github.com/tursodatabase/turso/blob/v0.8.4/COMPAT.md)
 
+RMQTT 0.24.0 skips publish ACL checks on Will messages from authenticated clients. The pilot accepts this
+gap while it uses per-relay credentials. Revoke a lost or stolen relay immediately and check the broker
+disconnect. Qualify 0.25.0 with a fresh run of the broker integration tests after the upstream fix ships.
+[Upstream Will ACL fix](https://github.com/rmqtt/rmqtt/commit/2aef42cf43)
+
 ## Device HTTPS trust
 
 The device endpoint uses a 20-year self-signed ECDSA P-256 leaf with a DNS or IP SAN matching the device URL.
@@ -90,7 +95,7 @@ the relay's local admin UI.
   [Relay operator procedure](https://github.com/sjm42/hopaganda-relay/blob/master/docs/bring-up.md#operator-procedure)
 - **Stolen relay.** Revoke and disconnect the old relay immediately. Enroll a fresh relay with new credentials,
   reassign the site/default and pair the displays again. Avoid reusing the stolen unit's identity and bonds.
-- **Turso-only restore.** Stop Politburo and restore a verified snapshot as a fresh database file. Keep the
+- **Turso-only restore.** Follow the [database-only restore procedure](install-debian.md#database-only-restore). Keep the
   current VM-local journal. Replay its revocations with new device sessions and publishing fenced. Confirm
   approvals and retired topics before reopening device access. Time-based revisions put new publications above
   what relays accepted. Compare each relay's accepted marks on reconnect and fence any relay that is ahead.

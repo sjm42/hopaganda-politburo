@@ -72,6 +72,14 @@ fail while Politburo is down. Politburo queues publications while the broker is 
 retained status records on every MQTT connect. Each record carries its observation time, so an unchanged republish
 is the same evidence and does not move a sign's last-seen time.
 
+### Broker threat notes
+
+The pilot accepts a known RMQTT 0.24.0 gap: the broker skips the publish ACL when dispatching a client Will.
+A relay client must still authenticate. A holder of valid relay credentials, such as a stolen relay before
+revocation, could affect other topics. Revoke a lost or stolen relay immediately and check the disconnect
+result. Qualify 0.25.0 with the broker integration suite once it ships the upstream fix.
+[Upstream Will ACL fix](https://github.com/rmqtt/rmqtt/commit/2aef42cf43)
+
 ## Proposed integration contract
 
 Use JSON over HTTPS. Displayable text, guest Wi-Fi values and QR contents are intended for public view at the
