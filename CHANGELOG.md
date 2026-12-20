@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Make Fleet the front page and remove Overview. `/` and sign-in lead to Fleet.
+- Name the Fleet group of relays without a site **No site**, or **All relays** while no site exists.
+- Link each relay's Wi-Fi address from its status to its local web interface in Fleet, Relay management and on the
+  relay page. Relays sending the address need this version first.
 - Log the version at startup. The default log filter now shows Politburo's own info events, and `RUST_LOG`
   replaces it instead of being capped at warnings. Colour codes appear only on a terminal, not in the journal.
 

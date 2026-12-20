@@ -14,7 +14,7 @@ devices and change assignments. The example site is North Gallery, with an Entra
    and **Relay delivery**. If it stays pending, check the device URL, the relay clock and its connection
    diagnostics. [Deployment and commissioning](deployment.md#enrollment-and-backup-commissioning)
 5. Create **North Gallery** under **Sites** if needed, then select it under **Site** on the relay page and
-   save. Use **Unassigned** to remove a relay from a site. A site must be empty before you can delete it.
+   save. Use **No site** to remove a relay from a site. A site must be empty before you can delete it.
 
 ## Pair and name the Entrance sign
 

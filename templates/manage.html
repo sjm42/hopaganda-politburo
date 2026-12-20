@@ -22,7 +22,8 @@
             {% if relay.revoked %}<span class="badge danger">Revoked</span>
             {% elif relay.fenced %}<span class="badge warn">Publishing fenced</span>{% endif %}
           </div>
-          <p class="hint">{{ relay.model }} · {{ relay.firmware }}</p>
+          <p class="hint">{{ relay.model }} · {{ relay.firmware }}
+            {% if relay.address %} · Local web interface <a href="http://{{ relay.address }}/" target="_blank" rel="noopener noreferrer">{{ relay.address }}</a>{% endif %}</p>
           {% if relay.revoked %}
           <p>{{ relay.revoked.reason }}</p>
           <p class="hint">{% if relay.kick_pending %}Broker disconnect pending{% else %}Broker disconnect confirmed{% endif %}</p>

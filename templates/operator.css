@@ -571,8 +571,13 @@ small {
   overflow-wrap: normal;
 }
 
-.status-table .device-id {
+.status-table .device-id,
+.status-table .nowrap {
   white-space: nowrap;
+}
+
+.status-table .nowrap small {
+  white-space: normal;
 }
 
 .status-table th,

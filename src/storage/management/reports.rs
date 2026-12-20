@@ -297,7 +297,8 @@ impl Database {
             .map(|site| FleetGroup::new(site.name, fleet.remove(&Some(site.id)).unwrap_or_default()))
             .collect();
         if let Some(rows) = fleet.remove(&None) {
-            groups.push(FleetGroup::new("Unassigned".to_owned(), rows));
+            let name = if groups.is_empty() { "All relays" } else { "No site" };
+            groups.push(FleetGroup::new(name.to_owned(), rows));
         }
         Ok(groups)
     }

@@ -33,7 +33,6 @@ pub fn operator(storage: Storage, auth: Auth, setup: Option<crate::operator::Set
     templates.add_raw_templates([
         ("base.html", include_str!("../templates/base.html")),
         ("login.html", include_str!("../templates/login.html")),
-        ("operator.html", include_str!("../templates/operator.html")),
         ("manage.html", include_str!("../templates/manage.html")),
         ("relay.html", include_str!("../templates/relay.html")),
         ("firmware.html", include_str!("../templates/firmware.html")),
@@ -146,14 +145,10 @@ async fn authorize_api(State(auth): State<Auth>, mut request: Request, next: Nex
     Ok(next.run(request).await)
 }
 
+/// Fleet is the front page.
 async fn home(State(app): State<Operator>, headers: HeaderMap) -> Result<Response> {
     match app.auth.session(&headers) {
-        Ok(session) => {
-            let mut context = Context::new();
-            context.insert("csrf", &session.csrf);
-            context.insert("navigation", "overview");
-            Ok(Html(app.templates.render("operator.html", &context)?).into_response())
-        }
+        Ok(_) => Ok(Redirect::to("/fleet").into_response()),
         Err(Error::Unauthenticated) => Ok(Redirect::to("/login").into_response()),
         Err(error) => Err(error),
     }
@@ -180,7 +175,7 @@ async fn login(State(app): State<Operator>, headers: HeaderMap, Form(form): Form
     let token = auth::cookie(&headers, LOGIN_COOKIE).ok_or(Error::Csrf)?;
     auth::verify_csrf(token, &form.csrf)?;
     let session = app.auth.login(form.username, form.password).await?;
-    let mut response = Redirect::to("/").into_response();
+    let mut response = Redirect::to("/fleet").into_response();
     set_cookie(&mut response, SESSION_COOKIE, &session, 8 * 60 * 60)?;
     set_cookie(&mut response, LOGIN_COOKIE, "", 0)?;
     Ok(response)

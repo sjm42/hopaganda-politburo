@@ -23,6 +23,7 @@
         <tr>
           <th scope="row">
             <a class="device-id" href="/manage/relays/{{ row.relay.relay }}">{{ row.relay.relay }}</a>
+            {% if row.status and row.status.address %}<small><a href="http://{{ row.status.address }}/" target="_blank" rel="noopener noreferrer">{{ row.status.address }}</a></small>{% endif %}
             {% if row.relay.revoked %}<small>Revoked</small>
             {% elif row.relay.fenced %}<small>Publishing fenced</small>{% endif %}
           </th>
@@ -32,7 +33,7 @@
               <strong>{{ row.availability.payload }}</strong>
               {% if row.availability.prior %}<small>Prior evidence · time unknown</small>
               {% else %}
-              <small>Transition observed <time data-utc-ms="{{ row.availability.observed_ms }}">{{ row.availability.observed_ms }} UTC ms</time></small>
+              <small>Since <time data-utc-ms="{{ row.availability.observed_ms }}">{{ row.availability.observed_ms }} UTC ms</time></small>
               {% endif %}
             {% else %}Unknown{% endif %}
           </td>
@@ -51,13 +52,13 @@
           </td>
           <td>
             {% for stream in row.delivery.streams %}
-              <div>{{ stream.label }} <span class="badge kind{% if stream.state == 'delivered' %} on{% elif stream.state == 'pending' %} warn{% endif %}">{{ stream.state }}</span>
+              <div class="nowrap">{{ stream.label }} <span class="badge kind{% if stream.state == 'delivered' %} on{% elif stream.state == 'pending' %} warn{% endif %}">{{ stream.state }}</span>
                 {% if stream.desired and stream.state == 'delivered' %}<small>New revision awaiting publication</small>{% endif %}
               </div>
             {% endfor %}
           </td>
           <td>
-            {% if row.status %}{{ row.status.displays }} reported{% else %}Unknown{% endif %}
+            <span class="nowrap">{% if row.status %}{{ row.status.displays }} reported{% else %}Unknown{% endif %}</span>
             <small>{{ row.pending }} pending</small>
             <small>{{ row.displays | length }} approved</small>
           </td>

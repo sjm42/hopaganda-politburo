@@ -241,7 +241,13 @@ for (const time of document.querySelectorAll("time[data-utc-ms]")) {
   const date = new Date(Number(time.dataset.utcMs));
   if (Number.isFinite(date.getTime())) {
     time.dateTime = date.toISOString();
-    time.textContent = date.toISOString().replace("T", " ").replace("Z", " UTC");
+    // Whole seconds; in status tables the date and the time go on separate lines to keep columns narrow.
+    const [day, clock] = date.toISOString().slice(0, 19).split("T");
+    if (time.closest(".status-table")) {
+      time.replaceChildren(day, document.createElement("br"), `${clock} UTC`);
+    } else {
+      time.textContent = `${day} ${clock} UTC`;
+    }
   }
 }
 

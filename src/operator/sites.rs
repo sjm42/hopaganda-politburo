@@ -95,7 +95,7 @@ async fn assign(
         Some(
             form.site_id
                 .parse()
-                .map_err(|_| Error::Invalid("Choose an existing site or Unassigned."))?,
+                .map_err(|_| Error::Invalid("Choose an existing site or No site."))?,
         )
     };
     app.storage.call(move |db| Box::pin(db.assign_site(id, site))).await?;

@@ -107,6 +107,8 @@ pub struct RelayRow {
     pub model: String,
     pub firmware: String,
     pub build: Option<String>,
+    /// The relay's own Wi-Fi address from its latest status, for a link to its local web interface.
+    pub address: Option<std::net::Ipv4Addr>,
     pub fenced: bool,
     pub epoch: i64,
     pub revoked: Option<Revocation>,
@@ -165,7 +167,9 @@ impl Database {
         let mut rows = self
             .connection
             .query(
-                "SELECT relay_id, model, firmware, fenced, epoch, build, site_id FROM managed_relays ORDER BY relay_id",
+                "SELECT m.relay_id, m.model, m.firmware, m.fenced, m.epoch, m.build, m.site_id, r.payload
+                 FROM managed_relays m LEFT JOIN managed_reports r ON r.relay_id=m.relay_id AND r.topic='status'
+                 ORDER BY m.relay_id",
                 (),
             )
             .await?;
@@ -180,6 +184,10 @@ impl Database {
                 model: row.get(1)?,
                 firmware: row.get(2)?,
                 build: row.get(5)?,
+                address: row
+                    .get::<Option<Vec<u8>>>(7)?
+                    .and_then(|payload| serde_json::from_slice::<hopaganda_proto::managed::RelayStatus>(&payload).ok())
+                    .and_then(|status| status.address),
                 fenced: row.get::<i64>(3)? != 0,
                 epoch,
                 revoked: revoked.map(|(r, _)| r.clone()),

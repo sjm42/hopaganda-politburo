@@ -24,7 +24,6 @@
     </header>
     {% if navigation %}
     <nav class="tabs" aria-label="Operator navigation">
-      <a href="/"{% if navigation == "overview" %} aria-current="page"{% endif %}>Overview</a>
       <a href="/fleet"{% if navigation == "fleet" %} aria-current="page"{% endif %}>Fleet</a>
       <a href="/sites"{% if navigation == "sites" %} aria-current="page"{% endif %}>Sites</a>
       <a href="/content"{% if navigation == "content" %} aria-current="page"{% elif navigation == "content-editor" %} aria-current="true"{% endif %}>Content</a>

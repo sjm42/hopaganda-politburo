@@ -1266,6 +1266,7 @@ async fn despot_manages_sites_and_moves_relays_between_fleet_groups() {
     )
     .await;
     post("/sites", &[("csrf", &csrf), ("name", "   ")], StatusCode::BAD_REQUEST).await;
+    assert!(read("/fleet").await.contains(">All relays</h2>"));
     for (name, status) in [
         ("Moon Gallery", StatusCode::SEE_OTHER),
         ("Beech Hall", StatusCode::SEE_OTHER),
@@ -1312,7 +1313,7 @@ async fn despot_manages_sites_and_moves_relays_between_fleet_groups() {
     let fleet = read("/fleet").await;
     let beech = fleet.find(">Beech Hall</h2>").unwrap();
     let willow = fleet.find(">Willow Gallery</h2>").unwrap();
-    let unassigned = fleet.find(">Unassigned</h2>").unwrap();
+    let unassigned = fleet.find(">No site</h2>").unwrap();
     assert!(beech < willow && willow < unassigned);
     assert!(fleet[beech..willow].contains("No relays assigned."));
     assert!(fleet[willow..unassigned].contains(&RELAY_A.to_string()));
@@ -1355,7 +1356,7 @@ async fn despot_manages_sites_and_moves_relays_between_fleet_groups() {
             .contains(&format!("value=\"{id}\" selected>Willow Gallery"))
     );
     post(&assign, &[("csrf", &csrf), ("site_id", "")], StatusCode::SEE_OTHER).await;
-    assert!(read(&relay).await.contains("value=\"\" selected>Unassigned"));
+    assert!(read(&relay).await.contains("value=\"\" selected>No site"));
     post(&delete, &[("csrf", &csrf)], StatusCode::SEE_OTHER).await;
     assert!(!read("/fleet").await.contains("Willow Gallery"));
     drop((api, gui, store));
@@ -1451,7 +1452,8 @@ async fn fleet_reports_presence_and_ages_status_using_the_configured_heartbeat()
     super::assign(&store, RELAY_A, new_content.id).await;
     let mut status: RelayStatus = managed::decode(
         br#"{"v":1,"relay":"001122334455","mode":"managed",
-          "model":"Wio-LR2021","firmware":"1.3.2","build":"fixture-build","uptime_s":500,"displays":0}"#,
+          "model":"Wio-LR2021","firmware":"1.3.2","build":"fixture-build","uptime_s":500,
+          "address":"192.0.2.10","displays":0}"#,
     )
     .unwrap();
     assert!(
@@ -1460,6 +1462,18 @@ async fn fleet_reports_presence_and_ages_status_using_the_configured_heartbeat()
             .unwrap()
     );
     assert!(!page().await.contains(">Missing</small>"));
+    let link = r#"href="http://192.0.2.10/""#;
+    for path in [
+        "/fleet".to_owned(),
+        "/manage".to_owned(),
+        format!("/manage/relays/{RELAY_A}"),
+    ] {
+        let response = request(&gui, "GET", &path, &headers, "").await;
+        assert!(
+            String::from_utf8(body(response).await).unwrap().contains(link),
+            "{path}"
+        );
+    }
     status.observed_ms = Some(crate::storage::now_ms().unwrap() as u64 - 200_000);
     assert!(
         mqtt::ingest(&store, &message("status", managed::encode(&status).unwrap(), true))
@@ -1498,7 +1512,7 @@ async fn fleet_reports_presence_and_ages_status_using_the_configured_heartbeat()
             .unwrap()
     );
     let current = page().await;
-    assert!(current.contains("Transition observed") && !current.contains(">Missing</small>"));
+    assert!(current.contains("Since <time") && !current.contains(">Missing</small>"));
     assert!(current.contains("Pending content <strong>1</strong> · Pending settings <strong>1</strong>"));
     assert!(current.contains("New revision awaiting publication"));
 }

@@ -383,9 +383,12 @@ async fn operator_branding_is_embedded_and_served_only_on_operator_port() {
 
     let (cookie, csrf) = session(&app).await;
     let home = request(&app, "GET", "/", &[("cookie", &cookie)], "").await;
-    assert_eq!(home.status(), StatusCode::OK);
-    let html = String::from_utf8(body(home).await).unwrap();
-    assert!(html.contains(r#"href="/" aria-current="page""#));
+    assert_eq!(home.status(), StatusCode::SEE_OTHER);
+    assert_eq!(home.headers()[header::LOCATION], "/fleet");
+    let fleet = request(&app, "GET", "/fleet", &[("cookie", &cookie)], "").await;
+    assert_eq!(fleet.status(), StatusCode::OK);
+    let html = String::from_utf8(body(fleet).await).unwrap();
+    assert!(html.contains(r#"href="/fleet" aria-current="page""#));
     assert!(html.contains(r#"action="/logout""#) && html.contains(&csrf));
 }
 

@@ -4,7 +4,10 @@
 {% block content %}
   <header class="page-heading">
     <div class="row">
-      <h1>Relay <span class="device-id">{{ id }}</span></h1>
+      <div>
+        <h1>Relay <span class="device-id">{{ id }}</span></h1>
+        {% if address %}<p class="hint">Local web interface <a href="http://{{ address }}/" target="_blank" rel="noopener noreferrer">{{ address }}</a></p>{% endif %}
+      </div>
       <nav class="section-links" aria-label="On this page">
         <a href="#site">Site</a>
         <a href="#default-content">Default content</a>
@@ -26,7 +29,7 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label>Fleet group
         <select name="site_id">
-          <option value=""{% if not site_id %} selected{% endif %}>Unassigned</option>
+          <option value=""{% if not site_id %} selected{% endif %}>No site</option>
           {% for site in sites %}
           <option value="{{ site.id }}"{% if site_id == site.id %} selected{% endif %}>{{ site.name }}</option>
           {% endfor %}
@@ -35,7 +38,7 @@
       <button type="submit">Save site</button>
     </form>
     {% else %}
-    <p>Unassigned. <a href="/sites">Create a site</a> to group this relay in Fleet.</p>
+    <p>No site. <a href="/sites">Create a site</a> to group relays in Fleet.</p>
     {% endif %}
   </section>
   <section class="panel" id="default-content" aria-labelledby="default-title">

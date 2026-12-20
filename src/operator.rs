@@ -263,6 +263,12 @@ async fn render_relay(
         "availability",
         &status.iter().find(|row| row["topic"] == "availability"),
     );
+    let address = status
+        .iter()
+        .find(|row| row["topic"] == "status")
+        .and_then(|row| row["payload"]["address"].as_str())
+        .and_then(|address| address.parse::<std::net::Ipv4Addr>().ok());
+    context.insert("address", &address);
     status.retain(|row| row["topic"] != "availability");
     for row in &mut status {
         row["payload_text"] = serde_json::Value::String(serde_json::to_string_pretty(&row["payload"])?);
