@@ -908,6 +908,111 @@ async fn fleet_reports_presence_and_ages_status_using_the_configured_heartbeat()
 }
 
 #[tokio::test]
+async fn display_status_preserves_application_and_checks_identity_and_revision() {
+    let temp = tempdir().unwrap();
+    let (store, _) = Storage::open(temp.path(), false).await.unwrap();
+    let broker = broker_access();
+    let api = Api::new(store.clone(), broker.clone()).router();
+    enrolled(&store, &api, &broker, RELAY_A, 27).await;
+    store
+        .call(|db| Box::pin(db.decide_pairing(RELAY_A, DISPLAY, true, "workshop".into())))
+        .await
+        .unwrap();
+    let content = super::create(&store, "Display status", "First fictional frame").await;
+    let old = super::assign(&store, RELAY_A, content.id).await.revision as u64;
+    let other = super::assign(&store, RELAY_B, content.id).await.revision as u64;
+    let content = super::create(&store, "Current content", "Second fictional frame").await;
+    let current = super::assign(&store, RELAY_A, content.id).await.revision as u64;
+
+    let mut relay: RelayStatus = managed::decode(
+        br#"{"v":1,"relay":"001122334455","observed_ms":60,"mode":"managed",
+          "model":"Wio-LR2021","firmware":"1.3.2","uptime_s":50,"displays":1}"#,
+    )
+    .unwrap();
+    relay.content_revision = Some(current);
+    assert!(
+        mqtt::ingest(&store, &message("status", managed::encode(&relay).unwrap(), true))
+            .await
+            .unwrap()
+    );
+
+    let fingerprint = managed::Fingerprint([11; 32]);
+    let mut status = DisplayStatus {
+        v: 1,
+        relay: RELAY_A,
+        display: DISPLAY,
+        observed_ms: Some(50),
+        model: "E1002".into(),
+        firmware: "1.2.3".into(),
+        build: None,
+        power: Some(managed::PowerSource::Charging),
+        battery_mv: Some(3710),
+        rssi_dbm: Some(-63),
+        settings: managed::DisplaySettingsState {
+            offered: Some(fingerprint),
+            held: Some(fingerprint),
+            local: 0,
+            managed: true,
+        },
+        content: managed::DisplayContent {
+            stored: Some(old),
+            applied: Some(old),
+            error: None,
+        },
+    };
+    let path = format!("display/{DISPLAY}/status");
+    let first = message(&path, managed::encode(&status).unwrap(), true);
+    assert!(mqtt::ingest(&store, &first).await.unwrap());
+    assert!(!mqtt::ingest(&store, &first).await.unwrap());
+
+    status.observed_ms = Some(61);
+    status.content.stored = Some(current);
+    status.content.applied = None;
+    assert!(
+        mqtt::ingest(&store, &message(&path, managed::encode(&status).unwrap(), false))
+            .await
+            .unwrap()
+    );
+    status.observed_ms = Some(99);
+    for (relay, display, revision) in [
+        (RELAY_B, DISPLAY, current),
+        (RELAY_A, SECOND, current),
+        (RELAY_A, DISPLAY, other),
+        (RELAY_A, DISPLAY, current + 1),
+    ] {
+        status.relay = relay;
+        status.display = display;
+        status.content.stored = Some(revision);
+        assert!(
+            !mqtt::ingest(&store, &message(&path, managed::encode(&status).unwrap(), false))
+                .await
+                .unwrap()
+        );
+    }
+
+    let gui = operator(&store);
+    let (cookie, _) = session(&gui).await;
+    for path in ["/fleet".into(), format!("/manage/relays/{RELAY_A}")] {
+        let response = request(&gui, "GET", &path, &[("cookie", &cookie)], "").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let html = String::from_utf8(body(response).await).unwrap();
+        for expected in [
+            "data-utc-ms=\"61\"".into(),
+            "3710 mV".into(),
+            "charging".into(),
+            "-63 dBm".into(),
+            "Adopted".into(),
+            format!("<dt>Stored current content</dt><dd>Yes\n           · {current}"),
+            "<dt>Applied current content</dt><dd>No</dd>".into(),
+            format!("<dt>Last confirmed application</dt><dd>{old}</dd>"),
+        ] {
+            assert!(html.contains(&expected), "{path}: missing {expected}");
+        }
+        assert!(!html.contains("data-utc-ms=\"99\""));
+    }
+}
+
+#[tokio::test]
 async fn managed_reports_keep_observed_times_and_check_scope() {
     let temp = tempdir().unwrap();
     let (store, _) = Storage::open(temp.path(), false).await.unwrap();

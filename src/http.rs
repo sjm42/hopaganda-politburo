@@ -40,6 +40,7 @@ pub fn operator(storage: Storage, auth: Auth, setup: Option<crate::operator::Set
         ("content.html", include_str!("../templates/content.html")),
         ("content-edit.html", include_str!("../templates/content-edit.html")),
         ("fleet.html", include_str!("../templates/fleet.html")),
+        ("display-status.html", include_str!("../templates/display-status.html")),
     ])?;
     let state = Operator {
         storage,

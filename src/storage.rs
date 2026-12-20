@@ -19,7 +19,7 @@ use crate::{
 
 mod management;
 pub use management::Kick;
-pub use management::{Collection, ImportChoices, MqttIdentity, Policy, digest};
+pub use management::{Collection, ImportChoices, MqttIdentity, Policy, approved_display_status, digest};
 
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001_initial.sql"),

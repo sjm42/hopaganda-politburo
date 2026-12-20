@@ -15,6 +15,7 @@ The relay page shows delivery for content, settings and the approved display lis
 settings or display-list refusals reported by the relay.
 Open **Fleet** for relay presence, firmware, stream delivery and pairing counts. Status older than three heartbeat
 intervals marks a relay missing.
+Expand approved displays in **Fleet**, or open a relay, to see check-in, power, settings adoption and content evidence.
 
 The [Debian runbook](docs/install-debian.md#build-and-set-up-politburo) covers TLS, RMQTT callbacks and recovery.
 The [local bench runbook](docs/bench.md) runs Politburo and RMQTT from a checkout without a system install.

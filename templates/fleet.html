@@ -53,6 +53,14 @@
           <td>
             {% if row.status %}{{ row.status.displays }} reported{% else %}Unknown{% endif %}
             <small>{{ row.pending }} pending</small>
+            {% if row.displays %}
+              <details class="fleet-displays">
+                <summary>{{ row.displays | length }} approved · View status</summary>
+                {% set display_rows = row.displays %}
+                {% set relay_content_revision = row.delivery.current_content %}
+                {% include "display-status.html" %}
+              </details>
+            {% else %}<small>0 approved</small>{% endif %}
           </td>
         </tr>
         {% endfor %}

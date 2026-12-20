@@ -1,0 +1,35 @@
+{% if display_rows %}
+  <p class="hint">Relay content revision {{ relay_content_revision | default(value="Unknown") }}</p>
+  <ul class="records">
+    {% for sign in display_rows %}
+    <li>
+      <h3>{% if sign.name %}{{ sign.name }} · {% endif %}<span class="device-id">{{ sign.display }}</span></h3>
+      <p class="hint">
+        {% if sign.report %}{{ sign.report.model }} · {{ sign.report.firmware }}
+          {% if sign.report.build is defined %} · {{ sign.report.build }}{% endif %}
+        {% else %}{{ sign.model }} · {{ sign.firmware }} at pairing{% endif %}
+      </p>
+      <dl class="display-readings">
+        <dt>Last check-in</dt>
+        <dd>{% if sign.report and sign.report.observed_ms is defined %}
+          <time data-utc-ms="{{ sign.report.observed_ms }}">{{ sign.report.observed_ms }} UTC ms</time>
+          {% else %}Unknown{% endif %}</dd>
+        <dt>Power</dt><dd>{% if sign.report %}{{ sign.report.power | default(value="Unknown") }}{% else %}Unknown{% endif %}</dd>
+        <dt>Battery</dt><dd>
+          {% if sign.report and sign.report.battery_mv is defined %}{{ sign.report.battery_mv }} mV
+          {% else %}Unknown{% endif %}</dd>
+        <dt>Signal</dt><dd>
+          {% if sign.report and sign.report.rssi_dbm is defined %}{{ sign.report.rssi_dbm }} dBm
+          {% else %}Unknown{% endif %}</dd>
+        <dt>Settings</dt><dd>{{ sign.adoption | default(value="Unknown") }}</dd>
+        <dt>Stored current content</dt><dd>{{ sign.stored_current | default(value="Unknown") }}
+          {% if sign.report and sign.report.content.stored is defined %} · {{ sign.report.content.stored }}{% endif %}</dd>
+        <dt>Applied current content</dt><dd>{{ sign.applied_current | default(value="Unknown") }}</dd>
+        <dt>Last confirmed application</dt><dd>{{ sign.applied_revision | default(value="Unknown") }}</dd>
+      </dl>
+    </li>
+    {% endfor %}
+  </ul>
+{% else %}
+  <p class="hint">No approved displays.</p>
+{% endif %}

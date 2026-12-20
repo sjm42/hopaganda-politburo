@@ -30,6 +30,7 @@ mod revocation;
 
 pub use enrollment::{Collection, ImportChoices, MqttIdentity, digest};
 pub use policy::Policy;
+pub use reports::approved_display_status;
 pub use revocation::Kick;
 
 pub(super) use enrollment::Enrollments;

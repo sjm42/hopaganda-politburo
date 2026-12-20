@@ -1,5 +1,6 @@
+use super::policy::PendingPairing;
 use super::*;
-use hopaganda_proto::managed::{Accepted, ConfigReported, Refused, RelayStatus, WifiSource};
+use hopaganda_proto::managed::{Accepted, ConfigReported, DisplayStatus, Refused, RelayStatus, WifiSource};
 use serde_json::Value;
 
 #[derive(Serialize)]
@@ -10,6 +11,7 @@ pub struct FleetRow {
     freshness: Option<&'static str>,
     delivery: Delivery,
     pending: usize,
+    displays: Vec<DisplayRow>,
 }
 
 #[derive(Serialize)]
@@ -17,6 +19,60 @@ pub struct Delivery {
     streams: Vec<Stream>,
     wifi: Option<WifiSource>,
     ssid: Option<String>,
+    pub current_content: Option<u64>,
+}
+
+#[derive(Serialize)]
+pub struct DisplayRow {
+    display: DeviceId,
+    name: String,
+    model: String,
+    firmware: String,
+    report: Option<DisplayStatus>,
+    applied_revision: Option<u64>,
+    adoption: Option<&'static str>,
+    stored_current: Option<&'static str>,
+    applied_current: Option<&'static str>,
+}
+
+fn matches_current(current: Option<u64>, revision: Option<u64>) -> Option<&'static str> {
+    Some(if current? == revision? { "Yes" } else { "No" })
+}
+
+pub fn approved_display_status(
+    pairings: &[PendingPairing],
+    observations: &[Value],
+    current: Option<u64>,
+) -> Result<Vec<DisplayRow>> {
+    pairings
+        .iter()
+        .filter(|pairing| pairing.decision == "approved")
+        .map(|pairing| {
+            let topic = format!("display/{}/status", pairing.display);
+            let observation = observations.iter().find(|row| row["topic"] == topic);
+            let report: Option<DisplayStatus> = observation
+                .map(|row| serde_json::from_value(row["payload"].clone()))
+                .transpose()?;
+            let applied = observation.and_then(|row| row["applied"].as_u64());
+            Ok(DisplayRow {
+                display: pairing.display,
+                name: pairing.name.clone(),
+                model: pairing.model.clone(),
+                firmware: pairing.firmware.clone(),
+                adoption: report.as_ref().map(|status| {
+                    if status.settings.adopted() {
+                        "Adopted"
+                    } else {
+                        "Pending"
+                    }
+                }),
+                stored_current: matches_current(current, report.as_ref().and_then(|r| r.content.stored)),
+                applied_current: matches_current(current, applied),
+                applied_revision: applied,
+                report,
+            })
+        })
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -53,14 +109,12 @@ impl Database {
                     "Recent"
                 }
             });
-            let pending = self
-                .pairing_rows(relay.relay)
-                .await?
-                .iter()
-                .filter(|pairing| pairing.decision == "pending")
-                .count();
+            let pairings = self.pairing_rows(relay.relay).await?;
+            let pending = pairings.iter().filter(|pairing| pairing.decision == "pending").count();
+            let delivery = self.delivery(relay.relay, &observations).await?;
             fleet.push(FleetRow {
-                delivery: self.delivery(relay.relay, &observations).await?,
+                displays: approved_display_status(&pairings, &observations, delivery.current_content)?,
+                delivery,
                 availability: observations.into_iter().find(|row| row["topic"] == "availability"),
                 relay,
                 status,
@@ -280,6 +334,9 @@ impl Database {
             streams,
             wifi: config.as_ref().map(|report| report.wifi),
             ssid: config.and_then(|report| report.ssid),
+            current_content: status
+                .as_ref()
+                .map_or(stored_content.0, |report| report.content_revision),
         })
     }
 }

@@ -10,6 +10,7 @@
         <a href="#delivery">Delivery</a>
         <a href="#policy">Policy</a>
         <a href="#pairings">Pairings</a>
+        <a href="#display-status">Display status</a>
         <a href="#observations">Observations</a>
         <a href="#recovery">Recovery</a>
       </nav>
@@ -189,6 +190,11 @@
     <p class="hint">None.</p>
     {% endif %}
     {% endfor %}
+  </section>
+
+  <section class="panel" id="display-status" aria-labelledby="display-status-title">
+    <h2 id="display-status-title">Approved display status</h2>
+    {% include "display-status.html" %}
   </section>
 
   <section class="panel" id="observations" aria-labelledby="observations-title">

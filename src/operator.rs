@@ -206,6 +206,11 @@ async fn relay_page(State(app): State<Operator>, Path(id): Path<DeviceId>, heade
     context.insert("content_entries", &entries);
     context.insert("default_content", &default_content);
     context.insert("delivery", &delivery);
+    context.insert("relay_content_revision", &delivery.current_content);
+    context.insert(
+        "display_rows",
+        &crate::storage::approved_display_status(&displays, &status, delivery.current_content)?,
+    );
     context.insert(
         "availability",
         &status.iter().find(|row| row["topic"] == "availability"),
