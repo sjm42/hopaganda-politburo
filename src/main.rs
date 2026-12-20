@@ -17,6 +17,7 @@ mod tests;
 
 use std::{
     io::{BufRead, Read},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     path::PathBuf,
 };
 
@@ -26,6 +27,9 @@ use hopaganda_proto::DeviceId;
 use serde::Deserialize;
 use storage::Storage;
 use tokio::signal::unix::{SignalKind, signal};
+
+const DEFAULT_OPERATOR_BIND: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 65317);
+const DEFAULT_DEVICE_BIND: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 63749);
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -72,6 +76,18 @@ struct Config {
     device: tls::Listener,
     mqtt: mqtt::Broker,
     broker_control: broker::Control,
+}
+
+impl Config {
+    fn https_binds(&self) -> Result<(SocketAddr, SocketAddr)> {
+        let operator = self.operator.bind.unwrap_or(DEFAULT_OPERATOR_BIND);
+        let device = self.device.bind.unwrap_or(DEFAULT_DEVICE_BIND);
+        ensure!(
+            operator.port() > 0 && device.port() > 0 && operator.port() != device.port(),
+            "operator and device HTTPS require different nonzero ports"
+        );
+        Ok((operator, device))
+    }
 }
 
 fn backup_retention_days() -> u32 {
@@ -141,14 +157,9 @@ async fn administer(storage: &Storage, action: Admin) -> Result<()> {
 }
 
 async fn serve(config: Config) -> Result<()> {
-    ensure!(
-        config.operator.bind.port() > 0
-            && config.device.bind.port() > 0
-            && config.operator.bind.port() != config.device.bind.port(),
-        "operator and device HTTPS require different nonzero ports"
-    );
-    let (device_listener, device_tls, fingerprint) = config.device.open_device().await?;
-    let (operator_listener, operator_tls) = config.operator.open().await?;
+    let (operator_bind, device_bind) = config.https_binds()?;
+    let (device_listener, device_tls, fingerprint) = config.device.open_device(device_bind).await?;
+    let (operator_listener, operator_tls) = config.operator.open(operator_bind).await?;
     let broker = config.mqtt.options()?;
     let central = config.mqtt.central_account()?;
     let broker_access = config.mqtt.device_access(config.broker_control.relay_uri.clone())?;
@@ -171,7 +182,7 @@ async fn serve(config: Config) -> Result<()> {
     let device = device::Api::new(storage.clone(), broker_access).router();
     let callbacks = broker::callbacks(storage.clone(), central);
     let mut terminate = signal(SignalKind::terminate())?;
-    tracing::info!(operator = %config.operator.bind, device = %config.device.bind, "HTTPS listeners ready");
+    tracing::info!(operator = %operator_bind, device = %device_bind, "HTTPS listeners ready");
     let result = tokio::select! {
         result = tls::serve(operator_listener, operator_tls, operator) => result.context("operator listener stopped"),
         result = tls::serve(device_listener, device_tls, device) => result.context("device listener stopped"),

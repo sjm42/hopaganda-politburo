@@ -29,11 +29,16 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(15);
 #[serde(deny_unknown_fields)]
 pub struct Broker {
     host: String,
+    #[serde(default = "default_port")]
     port: u16,
     client_id: String,
     username: String,
     password_file: PathBuf,
     ca: PathBuf,
+}
+
+const fn default_port() -> u16 {
+    62483
 }
 
 impl Broker {

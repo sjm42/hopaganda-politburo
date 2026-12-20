@@ -37,6 +37,38 @@ const LEGACY_PHC: &str =
     "$argon2id$v=19$m=19456,t=2,p=1$G2CDz6TDe3og9TfpItqoAQ$qsNS6Pny7rxZ/MhYC88uV1B5rVd/JIr8hqiLF6w/Vq8";
 static PHC: LazyLock<String> = LazyLock::new(|| auth::hash_password(PASSWORD).unwrap());
 
+#[test]
+fn deployment_ports_match_the_example_and_remain_configurable() {
+    let temp = tempdir().unwrap();
+    let (ca, _) = https::write_certificates(temp.path());
+    let password_file = temp.path().join("mqtt-password");
+    std::fs::write(&password_file, "fictional-test-password").unwrap();
+    let mut config: toml::Value = toml::from_str(include_str!("../politburo.example.toml")).unwrap();
+    config["mqtt"]["ca"] = ca.to_str().unwrap().into();
+    config["mqtt"]["password_file"] = password_file.to_str().unwrap().into();
+
+    let check = |config: toml::Value, operator: &str, device: &str, mqtt| {
+        let config: crate::Config = config.try_into().unwrap();
+        let (operator_bind, device_bind) = config.https_binds().unwrap();
+        assert_eq!(operator_bind.to_string(), operator);
+        assert_eq!(device_bind.to_string(), device);
+        assert_eq!(config.mqtt.options().unwrap().broker_address().1, mqtt);
+        assert_eq!(
+            config.mqtt.device_access(None).unwrap().uri,
+            format!("mqtts://mqtt.example.test:{mqtt}")
+        );
+    };
+    check(config.clone(), "127.0.0.1:65317", "0.0.0.0:63749", 62483);
+    config["operator"]["bind"] = "127.0.0.1:8443".into();
+    config["device"]["bind"] = "192.0.2.10:8444".into();
+    config["mqtt"]["port"] = 8883.into();
+    check(config.clone(), "127.0.0.1:8443", "192.0.2.10:8444", 8883);
+    for (section, field) in [("operator", "bind"), ("device", "bind"), ("mqtt", "port")] {
+        config[section].as_table_mut().unwrap().remove(field);
+    }
+    check(config, "127.0.0.1:65317", "0.0.0.0:63749", 62483);
+}
+
 async fn create(store: &Storage, name: &'static str, text: &'static str) -> storage::Object {
     store
         .call(move |db| Box::pin(db.create(name.into(), Operation::PlainText(text.into()))))

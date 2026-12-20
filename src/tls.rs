@@ -25,28 +25,28 @@ use x509_parser::{extensions::GeneralName, oid_registry::OID_SIG_ED25519, parse_
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Listener {
-    pub bind: SocketAddr,
+    pub bind: Option<SocketAddr>,
     pub certificate: PathBuf,
     pub key: PathBuf,
 }
 
 impl Listener {
-    pub async fn open(&self) -> Result<(TcpListener, TlsAcceptor)> {
-        self.bind(server_config(&self.certificate, &self.key)?).await
+    pub async fn open(&self, bind: SocketAddr) -> Result<(TcpListener, TlsAcceptor)> {
+        bind_https(bind, server_config(&self.certificate, &self.key)?).await
     }
 
-    pub async fn open_device(&self) -> Result<(TcpListener, TlsAcceptor, String)> {
+    pub async fn open_device(&self, bind: SocketAddr) -> Result<(TcpListener, TlsAcceptor, String)> {
         let (config, pin) = device_config(&self.certificate, &self.key)?;
-        let (listener, acceptor) = self.bind(config).await?;
+        let (listener, acceptor) = bind_https(bind, config).await?;
         Ok((listener, acceptor, pin))
     }
+}
 
-    async fn bind(&self, config: Arc<ServerConfig>) -> Result<(TcpListener, TlsAcceptor)> {
-        let listener = TcpListener::bind(self.bind)
-            .await
-            .with_context(|| format!("bind HTTPS on {}", self.bind))?;
-        Ok((listener, TlsAcceptor::from(config)))
-    }
+async fn bind_https(bind: SocketAddr, config: Arc<ServerConfig>) -> Result<(TcpListener, TlsAcceptor)> {
+    let listener = TcpListener::bind(bind)
+        .await
+        .with_context(|| format!("bind HTTPS on {bind}"))?;
+    Ok((listener, TlsAcceptor::from(config)))
 }
 
 fn certificates(path: &Path) -> Result<Vec<CertificateDer<'static>>> {

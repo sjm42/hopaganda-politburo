@@ -11,14 +11,23 @@ Apply the firewall before starting Politburo or RMQTT. This is the inbound port 
 configuration and the broker setup in this runbook. If you change a listener port, use the actual port in UFW
 and in any VM-provider firewall or router port forward.
 
+Politburo has two HTTPS listeners. The operator listener serves both the web GUI and the operator API
+(`/api/v1`). The device listener serves the relay API (`/device/v1`) and `/health`. The usual UFW rules
+allow relay traffic to device HTTPS and MQTT. Operator traffic reaches the loopback listener through SSH
+or uses an explicit management-network rule.
+
 | TCP port | Listener | Where to allow it |
 |---|---|---|
 | 22 or your SSH port | SSH | Your management IP or VPN subnet |
-| 8444 | Device HTTPS | Relay networks |
-| 8883 | RMQTT over TLS | Relay networks |
-| 8443 | Operator HTTPS | Loopback by default. Use an SSH tunnel or bind to a private management address. |
+| 63749 | Device HTTPS API | Relay networks |
+| 62483 | RMQTT over TLS | Relay networks |
+| 65317 | Operator HTTPS GUI and API | Loopback by default. Use an SSH tunnel or a private management network. |
 | 9090, 6060, 5363 | Politburo callbacks, RMQTT management and RMQTT RPC | Loopback only |
 | 1883 | Plaintext MQTT | Closed |
+
+Check that the chosen ports are free on the VM. The example uses ports above the usual Linux automatic
+source-port range. If the VM uses a customized range, inspect it with `sysctl net.ipv4.ip_local_port_range`.
+[Linux IP settings](https://docs.kernel.org/networking/ip-sysctl.html#ip-variables)
 
 ### Add Politburo to an existing UFW policy
 
@@ -32,8 +41,8 @@ sudo ufw status verbose
 sudo ufw status numbered
 
 RELAY_CIDR=198.51.100.0/24    # Replace with the relay site's source subnet.
-DEVICE_PORT=8444              # Match [device].bind in Politburo.
-MQTT_TLS_PORT=8883            # Match the RMQTT TLS listener address.
+DEVICE_PORT=63749              # Match [device].bind in Politburo.
+MQTT_TLS_PORT=62483            # Match the RMQTT TLS listener address.
 
 sudo ufw allow in proto tcp from "$RELAY_CIDR" to any port "$DEVICE_PORT" comment 'Politburo device HTTPS'
 sudo ufw allow in proto tcp from "$RELAY_CIDR" to any port "$MQTT_TLS_PORT" comment 'RMQTT TLS'
@@ -71,16 +80,16 @@ RELAY_CIDR=198.51.100.0/24    # Replace with the relay site's public egress or V
 sudo ufw allow in proto tcp from "$ADMIN_CIDR" to any port "$SSH_PORT" comment 'SSH management'
 sudo ufw default deny incoming
 sudo ufw default allow outgoing
-sudo ufw allow in proto tcp from "$RELAY_CIDR" to any port 8444 comment 'Politburo device HTTPS'
-sudo ufw allow in proto tcp from "$RELAY_CIDR" to any port 8883 comment 'RMQTT TLS'
+sudo ufw allow in proto tcp from "$RELAY_CIDR" to any port 63749 comment 'Politburo device HTTPS'
+sudo ufw allow in proto tcp from "$RELAY_CIDR" to any port 62483 comment 'RMQTT TLS'
 sudo ufw show added
 ```
 
 Repeat the two relay rules for each relay network. If relays have changing public addresses and need direct
 Internet access, use `RELAY_CIDR=0.0.0.0/0` for those two rules. Keep SSH restricted to your management sources.
-Keep the operator listener on `127.0.0.1:8443` for SSH tunneling. If using a management VPN for direct access
-instead, set `[operator].bind` to the VM's VPN address on 8443 and add an allow rule for TCP 8443 from that VPN
-subnet only. Keep the three broker control listeners bound to loopback.
+Keep the operator listener on `127.0.0.1:65317` for SSH tunneling or use the
+[private operator listener](#allow-direct-operator-access-over-a-management-vpn) below. Keep the three broker
+control listeners bound to loopback.
 
 Review the rules, enable UFW, then establish a **new** SSH session from the permitted network before closing
 the current one. If you lose SSH access, use the VM console to correct the rule or run `sudo ufw disable` and
@@ -92,28 +101,51 @@ sudo ufw status verbose
 sudo ufw status numbered
 ```
 
+### Allow direct operator access over a management VPN
+
+For SSH tunneling, keep the default loopback bind and use the SSH rule already in place. For direct VPN access,
+set `[operator].bind` to the VM's VPN address on port 65317, use an operator certificate that matches the
+URL clients will use, and allow that listener only from the management subnet. Replace both example addresses.
+
+```bash
+MANAGEMENT_CIDR=192.0.2.0/24
+OPERATOR_IP=192.0.2.20        # The VM's VPN address in [operator].bind.
+OPERATOR_PORT=65317
+sudo ufw allow in proto tcp from "$MANAGEMENT_CIDR" to "$OPERATOR_IP" port "$OPERATOR_PORT" comment 'Politburo operator HTTPS'
+```
+
 ### Verify firewall access
 
 For the default operator binding, run this from your workstation, using your SSH host and port. Open
-`https://localhost:8443` if the operator certificate covers `localhost` and your browser trusts it. If the
+`https://localhost:65317` if the operator certificate covers `localhost` and your browser trusts it. If the
 certificate uses a DNS name, resolve that name to `127.0.0.1` on your workstation and use it in the URL.
 
 ```bash
-ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8443:127.0.0.1:8443 -p 22 ops@politburo.example.test
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:65317:127.0.0.1:65317 -p 22 ops@politburo.example.test
 ```
 
 After both services start, check their bind addresses on the VM.
 
 ```bash
-sudo ss -ltnp '( sport = :8443 or sport = :8444 or sport = :8883 or sport = :9090 or sport = :6060 or sport = :5363 or sport = :1883 )'
+sudo ss -ltnp '( sport = :65317 or sport = :63749 or sport = :62483 or sport = :9090 or sport = :6060 or sport = :5363 or sport = :1883 )'
 ```
 
 From a relay network, verify device HTTPS with
-`curl --fail --cacert /path/to/device-fullchain.pem https://device.example.test:8444/health` and run the
-[broker TLS check](#start-and-verify-the-broker). From outside the management network, confirm TCP 8443,
+`curl --fail --cacert /path/to/device-fullchain.pem https://device.example.test:63749/health` and run the
+[broker TLS check](#start-and-verify-the-broker). From outside the management network, confirm TCP 65317,
 9090, 6060, 5363 and 1883 are unreachable at the VM's network address. If you restricted relay sources,
-also check that 8444 and 8883 are unreachable from a network outside that allowlist.
+also check that 63749 and 62483 are unreachable from a network outside that allowlist.
 [Debian UFW manual](https://manpages.debian.org/trixie/ufw/ufw.8.en.html)
+
+### Move an existing installation to the new ports
+
+Explicit ports in installed TOML files take precedence. For a cutover, update the UFW rules and any upstream
+firewall first. Change both Politburo HTTPS binds, the RMQTT TLS bind, `[mqtt].port` and any
+`[broker_control].relay_uri` override. Update operator bookmarks, tunnels and API client URLs.
+
+Already-enrolled relays have a stored device HTTPS URL and broker URI. Keep their old endpoints reachable
+during the transition or coordinate re-enrollment with the new URLs. After restarting the services, verify
+operator access and relay check-ins on the new endpoints before removing the old firewall rules.
 
 ## Build and set up Politburo
 
@@ -144,6 +176,9 @@ operator and relay pages before approval. Review which settings to import. Provi
 relay's policy if the import leaves its Wi-Fi empty. After a relay confirms its credentials, assign default
 content through the operator API and approve its pending displays.
 [Operator API](service.md#phase-1a-api) · [Device interface](service.md#phase-1b-device-interface)
+
+For the example endpoints, enter `https://device.example.test:63749` on the relay when enrolling. Politburo
+hands out `mqtts://mqtt.example.test:62483` from its MQTT configuration unless a relay URI is set explicitly.
 
 ### Create the device HTTPS certificate
 
@@ -354,7 +389,7 @@ BROKER_KEY=/path/to/broker-key.pem
 )
 ```
 
-Install these settings on a fresh VM. The only MQTT listener is TLS on TCP 8883, bound to IPv4. RMQTT's internal
+Install these settings on a fresh VM. The only MQTT listener is TLS on TCP 62483, bound to IPv4. RMQTT's internal
 RPC and authenticated client-disconnect API are bound to loopback. Retained state lives in RAM and Politburo
 rebuilds it from Turso after broker restart.
 
@@ -371,7 +406,7 @@ plugins.disabled_default_startups = ["rmqtt-shared-subscription"]
 mqtt.max_sessions = 256
 
 [listener.tls.devices]
-addr = "0.0.0.0:8883"
+addr = "0.0.0.0:62483"
 cert = "/etc/rmqtt/tls/fullchain.pem"
 key = "/etc/rmqtt/tls/key.pem"
 cross_certificate = false
@@ -482,10 +517,10 @@ sudo systemd-analyze verify /etc/systemd/system/rmqttd.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now rmqttd.service
 sudo systemctl status rmqttd.service --no-pager
-sudo ss -ltnp '( sport = :1883 or sport = :8883 or sport = :5363 or sport = :6060 )'
+sudo ss -ltnp '( sport = :1883 or sport = :62483 or sport = :5363 or sport = :6060 )'
 ```
 
-For this service expect `0.0.0.0:8883`, loopback RPC on `127.0.0.1:5363` and loopback management on
+For this service expect `0.0.0.0:62483`, loopback RPC on `127.0.0.1:5363` and loopback management on
 `127.0.0.1:6060`. Keep 1883 closed and callback port 9090 bound to loopback by Politburo. Check firewall exposure
 from a second host. To support public IPv6, install and test an IPv6 listener as well. If the service fails, inspect
 `sudo journalctl -u rmqttd.service -n 100 --no-pager`.
@@ -506,9 +541,9 @@ BROKER_HOST=mqtt.example.net
 BROKER_CA=/path/to/broker-ca.pem
 (
   set -eu
-  openssl s_client -tls1_3 -connect "$BROKER_HOST:8883" -servername "$BROKER_HOST" \
+  openssl s_client -tls1_3 -connect "$BROKER_HOST:62483" -servername "$BROKER_HOST" \
     -verify_hostname "$BROKER_HOST" -verify_return_error -CAfile "$BROKER_CA" </dev/null
-  mosquitto_sub -h "$BROKER_HOST" -p 8883 --cafile "$BROKER_CA" -V mqttv311 \
+  mosquitto_sub -h "$BROKER_HOST" -p 62483 --cafile "$BROKER_CA" -V mqttv311 \
     -q 1 -t hopaganda/v1/relay/001122334455/set -W 3
 )
 ```
@@ -521,7 +556,7 @@ version; `0x0304` is TLS 1.3. A TLS 1.2 handshake carries no such field and prin
 
 ```bash
 sudo apt-get install -y tshark
-sudo tshark -i any -f 'tcp src port 8883' -Y 'tls.handshake.type == 2' \
+sudo tshark -i any -f 'tcp src port 62483' -Y 'tls.handshake.type == 2' \
   -T fields -e ip.dst -e tls.handshake.extensions.supported_version
 ```
 

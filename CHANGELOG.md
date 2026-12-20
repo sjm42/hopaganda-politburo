@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Default to device HTTPS on 63749, MQTT TLS on 62483 and operator HTTPS on 65317. Explicit configuration
+  still takes precedence. Document the UFW rules and the cutover for enrolled relays.
+
 - Document Debian UFW rules for relay traffic, private operator access and loopback broker control, including
   how to add the relay rules to an active firewall.
 

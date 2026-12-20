@@ -24,13 +24,14 @@ rmqtt_bin="$bench/rmqtt/target/release/rmqttd"
 ```
 
 Choose the host IPv4 address that the relay can reach. Replace the documentation address below and check that
-the six selected ports are free on this host. Change the port variables if another bench uses any of them.
+the six selected ports are free on this host. This bench uses ports distinct from the Debian defaults.
+Change the port variables if another bench uses any of them.
 
 ```bash
 lan_ip=192.0.2.10
-operator_port=19443
-device_port=18444
-mqtt_port=18883
+operator_port=64567
+device_port=61843
+mqtt_port=62939
 callback_port=19090
 management_port=16061
 rpc_port=15363

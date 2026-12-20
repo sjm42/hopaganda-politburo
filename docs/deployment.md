@@ -1,7 +1,7 @@
 # Reference deployment on Debian
 
 One shared MQTT broker serves all sites. Relays open outbound connections to MQTT over TLS and to the Politburo
-device HTTPS listener. A separate HTTPS port serves the operator GUI. Among the HTTPS listeners, only the device
+device HTTPS listener. A separate HTTPS port serves the operator GUI and API. Among the HTTPS listeners, only the device
 port needs site or Internet exposure. Operator exposure is optional and private by default. Keep broker-to-service
 control endpoints private. [Service design](service.md) · [Paste-ready Debian runbook](install-debian.md)
 
@@ -16,9 +16,9 @@ mode still requires the coordinated firmware rollout.
    Give each a service identity and
    persistent storage for database, certificates and backups. Keep the application database and broker control
    endpoints off public listeners.
-2. Give device HTTPS a stable DNS name and configured TCP port, 8444 in the example. Bind operator HTTPS
-   separately on 8443 for access through a tunnel or management network. Give MQTT a stable DNS name and TLS
-   port, normally 8883. Test DNS, time, MQTT and device HTTPS from a relay network.
+2. Give device HTTPS a stable DNS name and configured TCP port, 63749 by default. Bind operator HTTPS
+   separately on 65317 for access through a tunnel or management network. Give MQTT a stable DNS name and TLS
+   port, 62483 in the Debian setup. Test DNS, time, MQTT and device HTTPS from a relay network.
    [Debian UFW setup](install-debian.md#configure-ufw)
 3. Put request size, concurrency, time and rate limits on public routes. New enrollment requests are closed by
    default and accepted for 15 minutes after the despot opens enrollment. This gates the application route only.

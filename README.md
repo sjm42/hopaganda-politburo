@@ -26,7 +26,8 @@ archive for each active relay. Restore stays on the relay's local admin UI. [Bac
 Relay policy errors identify the affected field and keep the draft open for correction. Politburo queues configs
 after they pass the shared relay validator.
 
-The [Debian runbook](docs/install-debian.md) covers UFW, TLS, RMQTT callbacks and recovery.
+The [Debian runbook](docs/install-debian.md) covers UFW, TLS, RMQTT callbacks and recovery. Default ports are
+63749 for relay HTTPS, 62483 for MQTT TLS and 65317 for the private operator GUI and API.
 The [local bench runbook](docs/bench.md) runs Politburo and RMQTT from a checkout without a system install.
 After dependencies are fetched, `cargo test --locked --offline` runs without a broker. The
 [opt-in broker and fleet tests](docs/install-debian.md#optional-integration-tests) exercise RMQTT and Linux
