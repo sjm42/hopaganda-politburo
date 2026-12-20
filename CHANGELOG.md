@@ -6,5 +6,6 @@
 - Added embedded Turso migrations, a durable MQTT outbox, broker reconnect reconciliation and atomic database snapshots.
 - Added reference E1002 PNG previews and portable relay simulations with fictional display fixtures.
 - Added an opt-in RMQTT TLS integration test for static ACLs, delivery and retained rebuild after broker restart.
+- Updated Argon2 to 0.6.0 and Tera to 2.4.0, and refreshed the lockfile. Existing despot password hashes remain usable.
 
 No software release yet. This repository versions independently of the wire protocol.

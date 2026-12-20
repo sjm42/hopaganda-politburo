@@ -5,8 +5,8 @@ use std::{
 };
 
 use argon2::{
-    Argon2, PasswordHash, PasswordHasher, PasswordVerifier,
-    password_hash::{Error as HashError, SaltString},
+    ARGON2ID_IDENT, Argon2, PasswordHasher, PasswordVerifier,
+    password_hash::{Error as HashError, phc::PasswordHash},
 };
 use axum::http::{HeaderMap, header::COOKIE};
 use sha2::{Digest, Sha256};
@@ -40,8 +40,8 @@ pub struct Session {
 
 impl Auth {
     pub fn new(password_hash: String) -> Result<Self> {
-        let hash = PasswordHash::new(&password_hash).map_err(Error::Password)?;
-        if hash.algorithm.as_str() != "argon2id" {
+        let hash = PasswordHash::new(&password_hash).map_err(|error| Error::Password(error.into()))?;
+        if hash.algorithm != ARGON2ID_IDENT {
             return Err(Error::Invalid("despot password hash must use Argon2id"));
         }
         Ok(Self(Arc::new(Inner {
@@ -76,10 +76,9 @@ impl Auth {
         let correct = tokio::task::spawn_blocking(move || {
             // Keep the worker bound even if the request carrying it is dropped.
             let _permit = permit;
-            let hash = PasswordHash::new(&auth.0.password_hash).map_err(Error::Password)?;
-            match Argon2::default().verify_password(password.as_bytes(), &hash) {
+            match Argon2::default().verify_password(password.as_bytes(), auth.0.password_hash.as_str()) {
                 Ok(()) => Ok(user == "despot"),
-                Err(HashError::Password) => Ok(false),
+                Err(HashError::PasswordInvalid) => Ok(false),
                 Err(error) => Err(Error::Password(error)),
             }
         })
@@ -134,9 +133,8 @@ pub fn hash_password(password: &str) -> Result<String> {
     }
     let mut random = [0; 16];
     getrandom::fill(&mut random).map_err(Error::Random)?;
-    let salt = SaltString::encode_b64(&random).map_err(Error::Password)?;
     Ok(Argon2::default()
-        .hash_password(password.as_bytes(), &salt)
+        .hash_password_with_salt(password.as_bytes(), &random)
         .map_err(Error::Password)?
         .to_string())
 }
