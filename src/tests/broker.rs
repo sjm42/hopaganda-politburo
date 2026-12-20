@@ -1,0 +1,335 @@
+use std::{
+    net::TcpListener,
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    time::Duration,
+};
+
+use hopaganda_proto::{DeviceId, Operation, decode_content, state::Decision};
+use rumqttc::{AsyncClient, ConnectionError, Event, EventLoop, MqttOptions, Packet, Publish, QoS, SubscribeReasonCode};
+use tempfile::{TempDir, tempdir};
+use tokio::{
+    net::TcpStream,
+    task::JoinSet,
+    time::{sleep, timeout},
+};
+
+use super::{RELAY_A, RELAY_B, accepted_report, assign, create, https::write_certificates, next};
+use crate::{content::IfMatch, mqtt, simulator::Simulator, storage::Storage, tls};
+
+const CENTRAL_PASSWORD: &str = "fictional-central-password";
+const RELAY_PASSWORD: &str = "fictional-relay-password";
+const TIMEOUT: Duration = Duration::from_secs(30);
+
+struct Broker {
+    temp: TempDir,
+    port: u16,
+    cert: PathBuf,
+    child: Option<Child>,
+}
+
+impl Broker {
+    fn new() -> Self {
+        let temp = tempdir().unwrap();
+        let mqtt_port = TcpListener::bind("127.0.0.1:0").unwrap();
+        let rpc_port = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = mqtt_port.local_addr().unwrap().port();
+        let rpc = rpc_port.local_addr().unwrap().port();
+        let (cert, key) = write_certificates(temp.path());
+        let plugins = temp.path().join("plugins");
+        std::fs::create_dir(&plugins).unwrap();
+        std::fs::write(
+            plugins.join("rmqtt-retainer.toml"),
+            "storage.type = \"ram\"\nmax_payload_size = \"16KB\"\nretained_message_ttl = \"0s\"\n",
+        )
+        .unwrap();
+
+        let mut rules = format!(
+            r#"
+disconnect_if_pub_rejected = true
+rules = [
+    ["allow", {{ user = "politburo", clientid = "politburo", protocol = 4, password = "{CENTRAL_PASSWORD}" }}, "connect"],
+    ["allow", {{ user = "politburo", clientid = "politburo" }}, "publish", ["hopaganda/v1/relay/+/set"]],
+    ["allow", {{ user = "politburo", clientid = "politburo" }}, "subscribe", [{{ eq = "hopaganda/v1/relay/+/reported" }}]],
+"#
+        );
+        for id in [RELAY_A, RELAY_B] {
+            rules += &format!(
+                r#"
+    ["allow", {{ user = "{id}", clientid = "hopaganda-{id}", protocol = 4, password = "{RELAY_PASSWORD}" }}, "connect"],
+    ["allow", {{ user = "{id}", clientid = "hopaganda-{id}" }}, "subscribe", [{{ eq = "hopaganda/v1/relay/{id}/set" }}]],
+    ["allow", {{ user = "{id}", clientid = "hopaganda-{id}" }}, "publish", [{{ eq = "hopaganda/v1/relay/{id}/reported" }}]],
+"#
+            );
+        }
+        rules += "    [\"deny\", \"all\"]\n]\n";
+        std::fs::write(plugins.join("rmqtt-acl.toml"), rules).unwrap();
+        std::fs::write(
+            temp.path().join("broker.toml"),
+            format!(
+                r#"
+node.id = 1
+node.busy.check_enable = false
+rpc.server_addr = "127.0.0.1:{rpc}"
+log.to = "console"
+log.level = "warn"
+plugins.dir = "{}"
+plugins.default_startups = ["rmqtt-retainer"]
+plugins.disabled_default_startups = ["rmqtt-http-api", "rmqtt-shared-subscription"]
+
+[listener.tls.devices]
+addr = "127.0.0.1:{port}"
+cert = "{}"
+key = "{}"
+allow_anonymous = false
+cross_certificate = false
+max_packet_size = "32KB"
+message_expiry_interval = "0s"
+"#,
+                plugins.display(),
+                cert.display(),
+                key.display()
+            ),
+        )
+        .unwrap();
+        Self {
+            temp,
+            port,
+            cert,
+            child: None,
+        }
+    }
+
+    async fn start(&mut self) {
+        let binary = std::env::var_os("RMQTTD").unwrap_or_else(|| "rmqttd".into());
+        self.child = Some(
+            Command::new(binary)
+                .current_dir(self.temp.path())
+                .args(["--config", "broker.toml"])
+                .stdout(Stdio::inherit())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .expect("start the installed rmqttd 0.24.0 test broker"),
+        );
+        timeout(TIMEOUT, async {
+            loop {
+                assert!(
+                    self.child.as_mut().unwrap().try_wait().unwrap().is_none(),
+                    "rmqttd exited during startup"
+                );
+                if TcpStream::connect(("127.0.0.1", self.port)).await.is_ok() {
+                    break;
+                }
+                sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("wait for the disposable RMQTT TLS listener");
+    }
+
+    fn stop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    fn options(&self, id: &str, user: &str, password: &str) -> MqttOptions {
+        let mut options = MqttOptions::new(id, "127.0.0.1", self.port);
+        options.set_transport(tls::mqtt_transport(&self.cert).unwrap());
+        options.set_credentials(user, password);
+        options
+    }
+
+    async fn subscribe(&self, relay: DeviceId, retained: bool) -> (AsyncClient, EventLoop, Publish) {
+        let key = relay.to_string();
+        let (client, mut driver) = AsyncClient::new(self.options(&format!("hopaganda-{key}"), &key, RELAY_PASSWORD), 8);
+        assert!(matches!(poll(&mut driver).await, Event::Incoming(Packet::ConnAck(_))));
+        client.subscribe(mqtt::set_topic(&key), QoS::AtLeastOnce).await.unwrap();
+        assert_eq!(
+            suback(&mut driver).await,
+            [SubscribeReasonCode::Success(QoS::AtLeastOnce)]
+        );
+        let publish = timeout(TIMEOUT, async {
+            loop {
+                if let Event::Incoming(Packet::Publish(publish)) = poll(&mut driver).await
+                    && (!retained || publish.retain)
+                {
+                    break publish;
+                }
+            }
+        })
+        .await
+        .expect("receive the retained default");
+        assert_eq!(publish.qos, QoS::AtLeastOnce);
+        assert_eq!(publish.topic, mqtt::set_topic(&key));
+        (client, driver, publish)
+    }
+}
+
+impl Drop for Broker {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+async fn poll(driver: &mut EventLoop) -> Event {
+    timeout(TIMEOUT, driver.poll())
+        .await
+        .expect("MQTT event timed out")
+        .unwrap()
+}
+
+async fn suback(driver: &mut EventLoop) -> Vec<SubscribeReasonCode> {
+    timeout(TIMEOUT, async {
+        loop {
+            if let Event::Incoming(Packet::SubAck(ack)) = poll(driver).await {
+                break ack.return_codes;
+            }
+        }
+    })
+    .await
+    .expect("receive broker SUBACK")
+}
+
+async fn drain(store: &Storage) {
+    timeout(TIMEOUT, async {
+        while next(store).await.is_some() {
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("Politburo committed broker acknowledgements");
+}
+
+#[tokio::test]
+#[ignore = "starts a disposable RMQTT 0.24.0 broker on loopback with generated TLS and fictional static accounts"]
+async fn rmqtt_tls_delivery_and_restart() {
+    let dir = tempdir().unwrap();
+    let (store, _) = Storage::open(dir.path(), false).await.unwrap();
+    let object = create(&store, "Gallery", "Opening soon").await;
+    let original = assign(&store, RELAY_A, object.id).await;
+    assign(&store, RELAY_B, object.id).await;
+
+    let mut broker = Broker::new();
+    broker.start().await;
+    let mut central = JoinSet::new();
+    central.spawn(mqtt::run(
+        store.clone(),
+        broker.options("politburo", "politburo", CENTRAL_PASSWORD),
+    ));
+    drain(&store).await;
+
+    let mut a = Simulator::new(RELAY_A, 0);
+    let mut b = Simulator::new(RELAY_B, 0);
+    let (relay_a, mut wire_a, first) = broker.subscribe(RELAY_A, true).await;
+    let (_, wire_b, second) = broker.subscribe(RELAY_B, true).await;
+    assert_eq!(a.receive(&first.topic, &first.payload, true).0, Decision::Replace);
+    assert_eq!(b.receive(&second.topic, &second.payload, true).0, Decision::Replace);
+
+    // Drive a managed-format report fixture through the real broker and Politburo's subscribed client.
+    let report = accepted_report(RELAY_A, original.revision);
+    relay_a
+        .publish_bytes(report.topic, report.qos, report.retain, report.payload)
+        .await
+        .unwrap();
+    timeout(TIMEOUT, async {
+        loop {
+            if matches!(poll(&mut wire_a).await, Event::Incoming(Packet::PubAck(_))) {
+                break;
+            }
+        }
+        loop {
+            if store.call(|db| Box::pin(db.received(RELAY_A))).await.unwrap().0 == Some(original.revision) {
+                break;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("record the relay acceptance");
+    relay_a
+        .subscribe(mqtt::set_topic(&RELAY_B.to_string()), QoS::AtLeastOnce)
+        .await
+        .unwrap();
+    assert_eq!(suback(&mut wire_a).await, [SubscribeReasonCode::Failure]);
+    for (client_id, password) in [
+        (format!("hopaganda-{RELAY_A}"), "wrong"),
+        ("fictional-wrong-client-id".into(), RELAY_PASSWORD),
+    ] {
+        let (_, mut unauthorized) = AsyncClient::new(broker.options(&client_id, &RELAY_A.to_string(), password), 1);
+        assert!(matches!(
+            timeout(TIMEOUT, unauthorized.poll()).await.unwrap(),
+            Err(ConnectionError::ConnectionRefused(_))
+        ));
+    }
+    relay_a
+        .publish(
+            mqtt::set_topic(&RELAY_A.to_string()),
+            QoS::AtLeastOnce,
+            true,
+            b"fictional denied payload".to_vec(),
+        )
+        .await
+        .unwrap();
+    timeout(TIMEOUT, async {
+        while let Ok(event) = wire_a.poll().await {
+            match event {
+                Event::Incoming(Packet::PubAck(_)) => panic!("relay write to central content was acknowledged"),
+                Event::Incoming(Packet::Disconnect) => break,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("broker disconnects a relay that attempts a central publication");
+    drop((wire_a, wire_b));
+    let (_, relay_a_check, retained) = broker.subscribe(RELAY_A, true).await;
+    assert_eq!(retained.payload, first.payload);
+    drop(relay_a_check);
+    broker.stop();
+
+    let mut object = object;
+    for text in ["Closed for setup", "Now open"] {
+        let condition = IfMatch::parse(&object.etag()).unwrap();
+        let id = object.id;
+        object = store
+            .call(move |db| Box::pin(db.replace(id, condition, "Gallery".into(), Operation::PlainText(text.into()))))
+            .await
+            .unwrap();
+    }
+    let pending = next(&store).await.unwrap();
+    assert_eq!(pending.relay, RELAY_A.to_string());
+    assert!(pending.generation > original.revision);
+    assert_eq!(
+        decode_content(&pending.payload, hopaganda_proto::Target::Relay(RELAY_A))
+            .unwrap()
+            .operation,
+        object.operation
+    );
+
+    broker.start().await;
+    drain(&store).await;
+    for (id, sim) in [(RELAY_A, &mut a), (RELAY_B, &mut b)] {
+        let (_, _wire, publish) = broker.subscribe(id, true).await;
+        assert_eq!(
+            decode_content(&publish.payload, hopaganda_proto::Target::Relay(id))
+                .unwrap()
+                .operation,
+            object.operation
+        );
+        assert_eq!(sim.receive(&publish.topic, &publish.payload, true).0, Decision::Replace);
+        if id == RELAY_A {
+            assert_eq!(publish.payload.as_ref(), pending.payload);
+        }
+    }
+
+    // At this point no publication is pending. A second empty broker is rebuilt from desired state.
+    broker.stop();
+    broker.start().await;
+    let (_, wire, _) = broker.subscribe(RELAY_A, false).await;
+    drop(wire);
+    let (_, _wire, rebuilt) = broker.subscribe(RELAY_A, true).await;
+    assert_eq!(rebuilt.payload.as_ref(), pending.payload);
+    assert_eq!(a.receive(&rebuilt.topic, &rebuilt.payload, true).0, Decision::Ignore);
+}

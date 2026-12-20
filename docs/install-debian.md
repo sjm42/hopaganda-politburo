@@ -48,9 +48,9 @@ rules = [
   ["allow", { user = "politburo", clientid = "politburo", protocol = 4, password = "replace-fictional-central-password" }, "connect"],
   ["allow", { user = "politburo", clientid = "politburo" }, "publish", ["hopaganda/v1/relay/+/set"]],
   ["allow", { user = "politburo", clientid = "politburo" }, "subscribe", [{ eq = "hopaganda/v1/relay/+/reported" }]],
-  ["allow", { user = "relay-001122334455", clientid = "001122334455", protocol = 4, password = "replace-fictional-relay-password" }, "connect"],
-  ["allow", { user = "relay-001122334455", clientid = "001122334455" }, "subscribe", [{ eq = "hopaganda/v1/relay/001122334455/set" }]],
-  ["allow", { user = "relay-001122334455", clientid = "001122334455" }, "publish", [{ eq = "hopaganda/v1/relay/001122334455/reported" }]],
+  ["allow", { user = "relay-001122334455", clientid = "hopaganda-001122334455", protocol = 4, password = "replace-fictional-relay-password" }, "connect"],
+  ["allow", { user = "relay-001122334455", clientid = "hopaganda-001122334455" }, "subscribe", [{ eq = "hopaganda/v1/relay/001122334455/set" }]],
+  ["allow", { user = "relay-001122334455", clientid = "hopaganda-001122334455" }, "publish", [{ eq = "hopaganda/v1/relay/001122334455/reported" }]],
   ["deny", "all"]
 ]
 ```
@@ -58,6 +58,21 @@ rules = [
 Delivery is covered in the [service API](service.md#phase-1a-api). The portable simulator can process central
 content and serve simulated BLE displays. It currently reports relay-local revisions from the standalone
 core. Managed relay firmware must report the central revision for Politburo to record acceptance.
+
+### Optional integration tests
+
+With RMQTT 0.24.0 available as `rmqttd` on PATH, run the broker test and the fleet simulation explicitly:
+
+```bash
+cargo test --locked --offline rmqtt_tls_delivery_and_restart -- --ignored
+cargo test --locked --offline tests::fleet_load -- --ignored
+```
+
+Set `RMQTTD` to an absolute binary path to select another installation. The broker test starts and stops its
+own loopback listener with a temporary certificate, fictional accounts and RAM-only retained state. It checks
+retained QoS 1 delivery, rejected credentials and cross-relay subscription, report ingestion and recovery after
+broker restarts. The fleet simulation uses the real portable relay core for 20 relays and 100 BLE display clients
+without a broker. The broker test supplies a separate managed-format acceptance fixture.
 
 ### Database snapshots
 

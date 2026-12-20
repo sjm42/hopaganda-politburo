@@ -9,8 +9,8 @@ content when it reconnects. A device HTTPS listener serves a health check.
 
 The [Phase 1A runbook](docs/install-debian.md#phase-1a-linux) covers the stable Rust build, console setup,
 static broker accounts and database snapshots. After dependencies are fetched, `cargo test --locked --offline`
-runs without a broker or network access. The service and firmware advance independently through the managed
-[implementation plan](docs/implementation-plan.md).
+runs without a broker or network access. Run the [optional broker and fleet tests](docs/install-debian.md#optional-integration-tests)
+explicitly. The service and firmware advance independently through the managed [implementation plan](docs/implementation-plan.md).
 
 | Guide | Purpose |
 |---|---|

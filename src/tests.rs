@@ -22,6 +22,8 @@ use crate::{
     storage::{self, Storage},
 };
 
+#[path = "tests/broker.rs"]
+mod broker;
 #[path = "tests/https.rs"]
 mod https;
 
