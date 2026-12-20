@@ -1,0 +1,19 @@
+state_dir = "/var/lib/politburo"
+
+[operator]
+bind = "127.0.0.1:8443"
+certificate = "/etc/politburo/operator-fullchain.pem"
+key = "/etc/politburo/operator-key.pem"
+
+[device]
+bind = "0.0.0.0:8444"
+certificate = "/etc/politburo/device-fullchain.pem"
+key = "/etc/politburo/device-key.pem"
+
+[mqtt]
+host = "mqtt.example.test"
+port = 8883
+client_id = "politburo"
+username = "politburo"
+password_file = "/etc/politburo/mqtt-password"
+ca = "/etc/politburo/mqtt-ca.pem"

@@ -1,0 +1,145 @@
+mod auth;
+mod content;
+mod error;
+mod http;
+mod mqtt;
+mod storage;
+mod tls;
+
+#[cfg(test)]
+mod simulator;
+#[cfg(test)]
+mod tests;
+
+use std::path::PathBuf;
+
+use anyhow::{Context, Result, ensure};
+use clap::{Parser, Subcommand};
+use hopaganda_proto::DeviceId;
+use serde::Deserialize;
+use storage::Storage;
+use tokio::signal::unix::{SignalKind, signal};
+
+#[derive(Parser)]
+#[command(version, about)]
+struct Cli {
+    #[arg(long, default_value = "/etc/politburo/politburo.toml")]
+    config: PathBuf,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Start the operator and device HTTPS listeners and MQTT publisher.
+    Serve,
+    /// Manage the despot account and Phase 1A relay inventory with the service stopped.
+    Admin {
+        #[command(subcommand)]
+        action: Admin,
+    },
+    /// Publish a consistent database copy to a new file with the service stopped.
+    Snapshot { destination: PathBuf },
+}
+
+#[derive(Subcommand)]
+enum Admin {
+    Bootstrap,
+    ResetPassword,
+    AddRelay { id: DeviceId },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    state_dir: PathBuf,
+    operator: tls::Listener,
+    device: tls::Listener,
+    mqtt: mqtt::Broker,
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env().add_directive("warn".parse()?))
+        .with_writer(std::io::stderr)
+        .init();
+    let config: Config = toml::from_str(&std::fs::read_to_string(&cli.config).context("read Politburo config")?)
+        .context("parse Politburo config")?;
+    match cli.command {
+        Command::Serve => serve(config).await,
+        Command::Admin { action } => {
+            let (storage, owner) = Storage::open(&config.state_dir, false)
+                .await
+                .context("open Politburo storage")?;
+            let result = administer(&storage, action).await;
+            drop(storage);
+            owner.await?;
+            result
+        }
+        Command::Snapshot { destination } => {
+            let (storage, owner) = Storage::open(&config.state_dir, false)
+                .await
+                .context("open Politburo storage")?;
+            let result = storage
+                .call(move |db| Box::pin(async move { db.snapshot(&destination).await }))
+                .await;
+            drop(storage);
+            owner.await?;
+            result.context("write Politburo snapshot")
+        }
+    }
+}
+
+async fn administer(storage: &Storage, action: Admin) -> Result<()> {
+    let reset = matches!(action, Admin::ResetPassword);
+    match action {
+        Admin::Bootstrap | Admin::ResetPassword => {
+            let password = rpassword::prompt_password("Despot password: ")?;
+            let again = rpassword::prompt_password("Repeat password: ")?;
+            ensure!(password == again, "passwords differ");
+            drop(again);
+            let hash = tokio::task::spawn_blocking(move || auth::hash_password(&password)).await??;
+            storage.call(move |db| Box::pin(db.set_password(hash, reset))).await?;
+        }
+        Admin::AddRelay { id } => storage.call(move |db| Box::pin(db.add_relay(id))).await?,
+    }
+    Ok(())
+}
+
+async fn serve(config: Config) -> Result<()> {
+    ensure!(
+        config.operator.bind.port() > 0
+            && config.device.bind.port() > 0
+            && config.operator.bind.port() != config.device.bind.port(),
+        "operator and device HTTPS require different nonzero ports"
+    );
+    let broker = config.mqtt.options()?;
+    let (operator_listener, operator_tls) = config.operator.open().await?;
+    let (device_listener, device_tls) = config.device.open().await?;
+    let (storage, mut owner) = Storage::open(&config.state_dir, true)
+        .await
+        .context("open Politburo storage")?;
+    let hash = storage
+        .call(|db| Box::pin(db.password()))
+        .await
+        .context("load despot password")?;
+    let operator = http::operator(storage.clone(), auth::Auth::new(hash)?)?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    tracing::info!(operator = %config.operator.bind, device = %config.device.bind, "HTTPS listeners ready");
+    let result = tokio::select! {
+        result = tls::serve(operator_listener, operator_tls, operator) => result.context("operator listener stopped"),
+        result = tls::serve(device_listener, device_tls, http::device()) => result.context("device listener stopped"),
+        result = mqtt::run(storage.clone(), broker) => result.context("MQTT worker stopped"),
+        result = &mut owner => {
+            result.context("storage task failed")?;
+            anyhow::bail!("storage task stopped");
+        }
+        result = tokio::signal::ctrl_c() => result.context("wait for interrupt"),
+        _ = terminate.recv() => Ok(()),
+    };
+    drop(storage);
+    owner.await?;
+    result
+}

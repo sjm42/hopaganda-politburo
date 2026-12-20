@@ -1,0 +1,595 @@
+use std::{
+    fs::{self, DirBuilder, File, OpenOptions},
+    future::Future,
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
+    pin::Pin,
+    time::{Duration, SystemTime},
+};
+
+use hopaganda_proto::{DeviceId, Operation, Target, decode_content};
+use serde::Serialize;
+use tokio::sync::{mpsc, oneshot};
+use turso::{Connection, IntoParams, Row, params};
+
+use crate::{
+    content::{self, IfMatch},
+    error::{Error, Result},
+};
+
+const MIGRATIONS: &[&str] = &[include_str!("../migrations/001_initial.sql")];
+const DAY_MS: i64 = 86_400_000;
+
+#[derive(Clone)]
+pub struct Storage(mpsc::Sender<Job>);
+type Job = Box<dyn for<'a> FnOnce(&'a mut Database) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> + Send>;
+
+impl Storage {
+    pub async fn open(state_dir: &Path, daily: bool) -> Result<(Self, tokio::task::JoinHandle<()>)> {
+        let mut db = Database::open(state_dir).await?;
+        let (sender, mut receiver) = mpsc::channel::<Job>(32);
+        let task = tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(60));
+            let mut last_snapshot = None;
+            loop {
+                tokio::select! {
+                    _ = tick.tick(), if daily => {
+                        match db.daily_snapshot(last_snapshot).await {
+                            Ok(day) => last_snapshot = Some(day),
+                            Err(Error::NotBootstrapped) => {},
+                            Err(error) => tracing::error!(%error, "daily snapshot failed"),
+                        }
+                    }
+                    job = receiver.recv() => match job {
+                        Some(job) => job(&mut db).await,
+                        None => break,
+                    }
+                }
+            }
+        });
+        Ok((Self(sender), task))
+    }
+
+    pub async fn call<F, T>(&self, f: F) -> Result<T>
+    where
+        F: for<'a> FnOnce(&'a mut Database) -> Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>> + Send + 'static,
+        T: Send + 'static,
+    {
+        let (send, receive) = oneshot::channel();
+        self.0
+            .send(Box::new(move |db| {
+                Box::pin(async move {
+                    let result = f(db).await;
+                    let _ = send.send(result);
+                })
+            }))
+            .await
+            .map_err(|_| Error::StorageOffline)?;
+        receive.await.map_err(|_| Error::StorageOffline)?
+    }
+}
+
+pub struct Database {
+    connection: Connection,
+    state_dir: PathBuf,
+    _lock: File,
+}
+
+#[derive(Debug)]
+pub struct Object {
+    pub id: i64,
+    pub name: String,
+    pub operation: Operation<'static>,
+    pub version: i64,
+    pub updated_ms: i64,
+}
+
+impl Object {
+    pub fn etag(&self) -> String {
+        format!("\"content-{}-{}\"", self.id, self.version)
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct Assignment {
+    pub content_id: i64,
+    pub revision: i64,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct Publication {
+    pub relay: String,
+    pub generation: i64,
+    pub payload: Vec<u8>,
+}
+
+impl Database {
+    async fn open(path: &Path) -> Result<Self> {
+        DirBuilder::new().recursive(true).mode(0o700).create(path)?;
+        let state_dir = path.canonicalize()?;
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(state_dir.join("owner.lock"))?;
+        lock.try_lock().map_err(std::io::Error::from)?;
+
+        let path = state_dir.join("politburo.db");
+        let connection = turso::Builder::new_local(path_text(&path)?).build().await?.connect()?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+
+        // Turso defaults to WAL. Check the effective settings on the actual writer before using it.
+        connection.execute("PRAGMA synchronous=FULL", ()).await?;
+        connection.execute("PRAGMA foreign_keys=ON", ()).await?;
+        let journal: String = required(&connection, "PRAGMA journal_mode", ()).await?.get(0)?;
+        let synchronous: i64 = required(&connection, "PRAGMA synchronous", ()).await?.get(0)?;
+        let foreign_keys: i64 = required(&connection, "PRAGMA foreign_keys", ()).await?.get(0)?;
+        if !journal.eq_ignore_ascii_case("wal") || synchronous != 2 || foreign_keys != 1 {
+            return Err(Error::Invalid(
+                "database requires WAL, synchronous=FULL and foreign_keys=ON",
+            ));
+        }
+
+        let version: i64 = required(&connection, "PRAGMA user_version", ()).await?.get(0)?;
+        let applied = usize::try_from(version)?;
+        if applied > MIGRATIONS.len() {
+            return Err(Error::Schema(version));
+        }
+        for (index, sql) in MIGRATIONS.iter().enumerate().skip(applied) {
+            let tx = connection.unchecked_transaction().await?;
+            tx.execute_batch(sql).await?;
+            tx.pragma_update("user_version", index + 1).await?;
+            tx.commit().await?;
+        }
+        Ok(Self {
+            connection,
+            state_dir,
+            _lock: lock,
+        })
+    }
+
+    pub async fn password(&self) -> Result<String> {
+        let row = first(
+            &self.connection,
+            "SELECT password_hash FROM despot WHERE singleton=1",
+            (),
+        )
+        .await?
+        .ok_or(Error::NotBootstrapped)?;
+        Ok(row.get(0)?)
+    }
+
+    pub async fn set_password(&self, hash: String, reset: bool) -> Result<()> {
+        let tx = self.connection.unchecked_transaction().await?;
+        let sql = if reset {
+            "UPDATE despot SET password_hash=?1 WHERE singleton=1"
+        } else {
+            "INSERT INTO despot VALUES (1, ?1) ON CONFLICT(singleton) DO NOTHING"
+        };
+        if tx.execute(sql, [hash]).await? == 0 {
+            return Err(if reset {
+                Error::NotBootstrapped
+            } else {
+                Error::AlreadyBootstrapped
+            });
+        }
+        audit(
+            &tx,
+            "console",
+            if reset { "password-reset" } else { "bootstrap" },
+            "despot",
+            None,
+            now_ms()?,
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn add_relay(&self, id: DeviceId) -> Result<()> {
+        let tx = self.connection.unchecked_transaction().await?;
+        let id = id.to_string();
+        if tx
+            .execute("INSERT INTO relays(id) VALUES (?1) ON CONFLICT(id) DO NOTHING", [&*id])
+            .await?
+            != 0
+        {
+            audit(&tx, "console", "relay-added", &id, None, now_ms()?).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn object(&self, id: i64) -> Result<Object> {
+        fetch_object(&self.connection, id).await
+    }
+
+    pub async fn create(&self, name: String, operation: Operation<'static>) -> Result<Object> {
+        let tx = self.connection.unchecked_transaction().await?;
+        let updated_ms = now_ms()?;
+        validate(&tx, &operation, updated_ms).await?;
+        let stored = serde_json::to_string(&operation)?;
+        tx.execute(
+            "INSERT INTO content(name, operation, version, updated_ms) VALUES (?1, ?2, 1, ?3)",
+            params![name.clone(), stored, updated_ms],
+        )
+        .await?;
+        let id = tx.last_insert_rowid();
+        audit(&tx, "despot", "content-created", &id.to_string(), Some(1), updated_ms).await?;
+        tx.commit().await?;
+        Ok(Object {
+            id,
+            name,
+            operation,
+            version: 1,
+            updated_ms,
+        })
+    }
+
+    pub async fn replace(
+        &self,
+        id: i64,
+        condition: IfMatch,
+        name: String,
+        operation: Operation<'static>,
+    ) -> Result<Object> {
+        let tx = self.connection.unchecked_transaction().await?;
+        let previous = fetch_object(&tx, id).await?;
+        if !condition.matches(&previous.etag()) {
+            return Err(Error::Stale);
+        }
+        if name == previous.name && operation == previous.operation {
+            tx.commit().await?;
+            return Ok(previous);
+        }
+        let updated_ms = now_ms()?;
+        if operation != previous.operation {
+            validate(&tx, &operation, updated_ms).await?;
+            let mut rows = tx
+                .query("SELECT id FROM relays WHERE content_id=?1 ORDER BY id", [id])
+                .await?;
+            let mut relays = Vec::new();
+            while let Some(row) = rows.next().await? {
+                relays.push(row.get::<String>(0)?);
+            }
+            for relay in relays {
+                issue(&tx, &relay, &operation, updated_ms).await?;
+            }
+        }
+        let version = previous.version.checked_add(1).ok_or(Error::Exhausted)?;
+        tx.execute(
+            "UPDATE content SET name=?1, operation=?2, version=?3, updated_ms=?4 WHERE id=?5",
+            params![
+                name.clone(),
+                serde_json::to_string(&operation)?,
+                version,
+                updated_ms,
+                id
+            ],
+        )
+        .await?;
+        audit(
+            &tx,
+            "despot",
+            "content-updated",
+            &id.to_string(),
+            Some(version),
+            updated_ms,
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(Object {
+            id,
+            name,
+            operation,
+            version,
+            updated_ms,
+        })
+    }
+
+    pub async fn assign(&self, relay: DeviceId, id: i64) -> Result<Assignment> {
+        let tx = self.connection.unchecked_transaction().await?;
+        let key = relay.to_string();
+        let row = required(
+            &tx,
+            "SELECT r.content_id, d.revision FROM relays r LEFT JOIN desired d ON d.relay_id=r.id WHERE r.id=?1",
+            [&*key],
+        )
+        .await?;
+        let current: Option<i64> = row.get(0)?;
+        let revision: Option<i64> = row.get(1)?;
+        if current == Some(id) {
+            tx.commit().await?;
+            return Ok(Assignment {
+                content_id: id,
+                revision: revision.ok_or(Error::NotFound)?,
+            });
+        }
+
+        let object = fetch_object(&tx, id).await?;
+        let now = now_ms()?;
+        let revision = if let Some(revision) = revision {
+            let bytes: Vec<u8> = required(
+                &tx,
+                "SELECT payload FROM content_revisions WHERE revision=?1",
+                [revision],
+            )
+            .await?
+            .get(0)?;
+            if decode_content(&bytes, Target::Relay(relay))?.operation == object.operation {
+                revision
+            } else {
+                validate_render(&object.operation).await?;
+                issue(&tx, &key, &object.operation, now).await?
+            }
+        } else {
+            validate_render(&object.operation).await?;
+            issue(&tx, &key, &object.operation, now).await?
+        };
+        tx.execute("UPDATE relays SET content_id=?1 WHERE id=?2", params![id, key.clone()])
+            .await?;
+        audit(&tx, "despot", "default-assigned", &key, Some(revision), now).await?;
+        tx.commit().await?;
+        Ok(Assignment {
+            content_id: id,
+            revision,
+        })
+    }
+
+    pub async fn next_publication(&self) -> Result<Option<Publication>> {
+        first(
+            &self.connection,
+            "SELECT o.relay_id, o.generation, r.payload
+             FROM outbox o JOIN content_revisions r ON r.revision=o.generation
+             ORDER BY o.generation LIMIT 1",
+            (),
+        )
+        .await?
+        .map(|row| {
+            Ok(Publication {
+                relay: row.get(0)?,
+                generation: row.get(1)?,
+                payload: row.get(2)?,
+            })
+        })
+        .transpose()
+    }
+
+    pub async fn acknowledge(&self, relay: String, generation: i64) -> Result<()> {
+        self.connection
+            .execute(
+                "DELETE FROM outbox WHERE relay_id=?1 AND generation=?2",
+                params![relay, generation],
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn rebuild(&self) -> Result<()> {
+        self.connection
+            .execute(
+                "INSERT OR REPLACE INTO outbox SELECT relay_id, revision FROM desired",
+                (),
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn accept_report(&self, relay: DeviceId, revision: u64) -> Result<bool> {
+        let Ok(revision) = i64::try_from(revision) else {
+            return Ok(false);
+        };
+        let changed = self
+            .connection
+            .execute(
+                "UPDATE relays SET accepted_revision=?2, accepted_received_ms=?3
+                 WHERE id=?1 AND (accepted_revision IS NULL OR accepted_revision < ?2)
+                   AND EXISTS (SELECT 1 FROM desired WHERE relay_id=?1 AND revision=?2)",
+                params![relay.to_string(), revision, now_ms()?],
+            )
+            .await?;
+        Ok(changed != 0)
+    }
+
+    pub async fn snapshot(&self, destination: &Path) -> Result<()> {
+        let parent = destination
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let directory = parent.canonicalize()?;
+        if directory == self.state_dir
+            && destination
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name == "politburo.db" || name.starts_with("politburo.db-") || name == "owner.lock")
+        {
+            return Err(Error::Invalid(
+                "snapshot destination conflicts with live database files",
+            ));
+        }
+        let staging = tempfile::Builder::new()
+            .prefix(".politburo-incomplete-")
+            .tempdir_in(&directory)?;
+        let copy = staging.path().join("snapshot.db");
+        let literal = path_text(&copy)?;
+        // 0.8.4 accepts a literal path only and does not unescape embedded quotes.
+        if literal.contains('\'') {
+            return Err(Error::Invalid("snapshot directory must not contain a single quote"));
+        }
+        self.connection.execute(format!("VACUUM INTO '{literal}'"), ()).await?;
+        let file = File::open(&copy)?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        file.sync_all()?;
+        fs::hard_link(&copy, destination)?;
+        File::open(parent)?.sync_all()?;
+        Ok(())
+    }
+
+    async fn daily_snapshot(&self, last: Option<i64>) -> Result<i64> {
+        let day = now_ms()? / DAY_MS;
+        if last == Some(day) {
+            return Ok(day);
+        }
+        self.password().await?;
+        let dir = self.state_dir.join("snapshots");
+        DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
+        let path = dir.join(format!("politburo-day-{day}.db"));
+        if !path.try_exists()? {
+            self.snapshot(&path).await?;
+            tracing::info!(day, "daily database snapshot published");
+        }
+        Ok(day)
+    }
+}
+
+async fn validate_render(operation: &Operation<'_>) -> Result<()> {
+    let owned = operation.clone().into_owned();
+    tokio::task::spawn_blocking(move || content::render_operation(&owned).map(|_| ())).await?
+}
+
+async fn validate(connection: &Connection, operation: &Operation<'static>, at: i64) -> Result<()> {
+    content::payload(DeviceId([0; 6]), next_revision(connection, at).await?, at, operation)?;
+    validate_render(operation).await
+}
+
+async fn next_revision(connection: &Connection, at: i64) -> Result<i64> {
+    let last: i64 = required(
+        connection,
+        "SELECT last_issued FROM revision_clock WHERE singleton=1",
+        (),
+    )
+    .await?
+    .get(0)?;
+    Ok(at.max(last.checked_add(1).ok_or(Error::Exhausted)?))
+}
+
+async fn issue(connection: &Connection, relay: &str, operation: &Operation<'_>, at: i64) -> Result<i64> {
+    let revision = next_revision(connection, at).await?;
+    let payload = content::payload(relay.parse()?, revision, at, operation)?;
+    connection
+        .execute("UPDATE revision_clock SET last_issued=?1 WHERE singleton=1", [revision])
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO content_revisions VALUES (?1, ?2, ?3, ?4)",
+            params![revision, relay, at, payload],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO desired VALUES (?1, ?2) ON CONFLICT(relay_id) DO UPDATE SET revision=excluded.revision",
+            params![relay, revision],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO outbox VALUES (?1, ?2) ON CONFLICT(relay_id) DO UPDATE SET generation=excluded.generation",
+            params![relay, revision],
+        )
+        .await?;
+    audit(connection, "despot", "content-issued", relay, Some(revision), at).await?;
+    Ok(revision)
+}
+
+async fn audit(
+    connection: &Connection,
+    actor: &str,
+    action: &str,
+    resource: &str,
+    revision: Option<i64>,
+    at: i64,
+) -> Result<()> {
+    connection
+        .execute(
+            "INSERT INTO audit(actor, action, resource, revision, occurred_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![actor, action, resource, revision, at],
+        )
+        .await?;
+    Ok(())
+}
+
+async fn fetch_object(connection: &Connection, id: i64) -> Result<Object> {
+    let row = required(
+        connection,
+        "SELECT name, operation, version, updated_ms FROM content WHERE id=?1",
+        [id],
+    )
+    .await?;
+    Ok(Object {
+        id,
+        name: row.get(0)?,
+        operation: serde_json::from_str(&row.get::<String>(1)?)?,
+        version: row.get(2)?,
+        updated_ms: row.get(3)?,
+    })
+}
+
+async fn first(connection: &Connection, sql: &str, params: impl IntoParams) -> Result<Option<Row>> {
+    Ok(connection.query(sql, params).await?.next().await?)
+}
+
+async fn required(connection: &Connection, sql: &str, params: impl IntoParams) -> Result<Row> {
+    first(connection, sql, params).await?.ok_or(Error::NotFound)
+}
+
+fn path_text(path: &Path) -> Result<&str> {
+    path.to_str()
+        .ok_or(Error::Invalid("database and snapshot paths must be UTF-8"))
+}
+
+fn now_ms() -> Result<i64> {
+    Ok(i64::try_from(
+        SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_millis(),
+    )?)
+}
+
+#[cfg(test)]
+impl Database {
+    pub async fn test_clock(&self, revision: i64) -> Result<()> {
+        self.connection
+            .execute("UPDATE revision_clock SET last_issued=?1", [revision])
+            .await?;
+        Ok(())
+    }
+
+    pub async fn received(&self, relay: DeviceId) -> Result<(Option<i64>, Option<i64>)> {
+        let row = required(
+            &self.connection,
+            "SELECT accepted_revision, accepted_received_ms FROM relays WHERE id=?1",
+            [relay.to_string()],
+        )
+        .await?;
+        Ok((row.get(0)?, row.get(1)?))
+    }
+
+    pub async fn integrity(&self) -> Result<String> {
+        Ok(required(&self.connection, "PRAGMA integrity_check", ()).await?.get(0)?)
+    }
+
+    pub async fn interrupt_write(&self) -> Result<()> {
+        let tx = self.connection.unchecked_transaction().await?;
+        tx.execute("UPDATE content SET name='uncommitted interruption'", ())
+            .await?;
+        std::process::exit(19);
+    }
+}
+
+#[cfg(test)]
+pub async fn test_issued(store: &Storage, revision: i64) -> Option<u64> {
+    let at = store
+        .call(move |db| {
+            Box::pin(async move {
+                Ok(required(
+                    &db.connection,
+                    "SELECT issued_ms FROM content_revisions WHERE revision=?1",
+                    [revision],
+                )
+                .await?
+                .get::<i64>(0)?)
+            })
+        })
+        .await
+        .unwrap();
+    Some((at / 1000) as u64)
+}

@@ -5,6 +5,10 @@ device HTTPS listener. A separate HTTPS port serves the operator GUI. Among the 
 port needs site or Internet exposure. Operator exposure is optional and private by default. Keep broker-to-service
 control endpoints private. [Service design](service.md) · [Paste-ready Debian runbook](install-debian.md)
 
+Phase 1A runs the Linux write path with static, TLS-protected broker accounts. Use the [Phase 1A Debian
+instructions](install-debian.md#phase-1a-linux) for installation, snapshots and relay registration. The
+enrollment, broker callback, revocation and relay archive procedures below describe later pilot phases.
+
 ## Network and installation
 
 1. Place Politburo and the broker on one Debian VM or equivalent managed host and run them as one unit. The

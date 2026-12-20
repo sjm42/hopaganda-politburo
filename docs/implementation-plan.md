@@ -17,7 +17,7 @@ The [decision record](decisions.md) settles the design questions and takes prece
 | hopaganda-render | Shared typed-document renderer, E1002 profile, optional PNG and build-time branding. |
 | hopaganda-relay | Standalone relay 1.2.2 plus the USER button fix and recovery AP exit. Its portable core (`Relay<S>` over the `Store` trait, `Relay::mqtt`) builds and tests on Linux. |
 | hopaganda-display | Display 1.1.2: bonded BLE check-in, relay settings with local fields, maintenance on request, resumable BLE firmware. |
-| hopaganda-politburo | Design documents only. |
+| hopaganda-politburo | Phase 1A Linux content write path. |
 
 Standalone hardware checks that managed mode builds on have passed: settings handover, maintenance on request,
 replacement restore with identity takeover, and factory reset. Open: the display's 3.5 V low-battery rule and

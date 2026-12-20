@@ -2,6 +2,8 @@
 
 ## Unreleased
 
-- Planned content API, assignment and delivery model, Debian deployment and optional RMQTT integration.
+- Implemented the Phase 1A Linux service with TLS 1.3 operator and device listeners, despot login and a cookie-authenticated content API.
+- Added embedded Turso migrations, a durable MQTT outbox, broker reconnect reconciliation and atomic database snapshots.
+- Added reference E1002 PNG previews and portable relay simulations with fictional display fixtures.
 
 No software release yet. This repository versions independently of the wire protocol.

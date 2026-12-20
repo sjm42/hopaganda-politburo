@@ -114,6 +114,47 @@ A password change is a normal edit, with an overnight window and eventual delive
 cadence. Automated rotation can follow through a password-only PATCH scoped to one object. Keep SSID, labels, logo
 choice and layout while merging the new passphrase.
 
+### Phase 1A API
+
+Use `GET /login` for the despot login form. For a script, preserve its login cookie and POST the form fields
+`username`, `password` and `csrf` to `/login` as URL-encoded form data. Use the subsequent session cookie for
+operator requests. `GET /api/v1/session` returns the token to send in `X-CSRF-Token` on API writes. Cookies are
+secure, HTTP-only and same-site. Sessions expire after eight hours and are discarded on server restart. Login
+admits at most five attempts per 30 seconds across the one account and runs one password check at a time.
+
+`POST /api/v1/content` takes a JSON object and returns 201, a `Location` and an `ETag`. For example:
+
+```json
+{
+  "name": "Workshop lobby",
+  "operation": "set",
+  "template_id": 1,
+  "template_revision": 1,
+  "values": {"text": "Welcome to the workshop"}
+}
+```
+
+For `blank` or `remove_override`, omit both template fields and `values`. The latter returns the relay to its
+welcome screen. GET and PUT on the object URL return its ID, normalized authoring fields, version, Unix
+millisecond update time and strong `ETag`. PUT takes the same body as POST. Supply the returned tag in
+`If-Match`. Missing, stale and malformed preconditions return 428, 412 and 400 respectively. The API requires
+an explicit version tag, and a weak validator cannot match. A no-op keeps the ETag and timestamps. The HTTP
+JSON limit is 16 KiB, and the complete v1 Content limit is 4,096 encoded bytes.
+
+`PUT /api/v1/relays/{id}/default` takes `{"content_id": 1}` and returns the selected ID and desired revision.
+Only console-registered relays can receive content. Selecting another object with identical authoring values
+preserves the effective relay revision. Each changed default has a globally increasing revision and immutable
+encoded bytes. The wire timestamp is UTC Unix seconds. The database keeps the corresponding issue time in
+milliseconds and the MQTT outbox coalesces to the most recent revision per relay.
+
+`GET /api/v1/content/{id}/preview.png` renders the stored object using the built-in E1002 profile and assets.
+The response labels it `X-Hopaganda-Preview: reference`. A removal directive has no preview of its own.
+
+Phase 1A records a relay acceptance only when the topic relay, reporting relay, target and current desired
+revision agree. Replayed acceptance does not refresh its first receipt time. Broker acknowledgement clears
+the matching outbox generation. Keep device acceptance separate from that acknowledgement and from panel
+application. `GET /health` on the device port returns 200 and has no operator routes.
+
 ## Managed settings and check-in cadence
 
 Use an independent settings revision per relay. Politburo publishes the relay's operational settings and one display

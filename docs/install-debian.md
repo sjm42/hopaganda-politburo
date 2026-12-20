@@ -5,9 +5,80 @@ with a TLS-only listener. Use a broker DNS name and a PEM certificate chain and 
 broker trust through enrollment. The device HTTPS certificate and the operator HTTPS certificate are separate
 deployment inputs.
 
-Politburo itself is still in design. The [Politburo package contract](#politburo-package-contract) records the
-installation commands that the first release must support. The broker starts before Politburo exists and denies
-MQTT logins until the callback service is available.
+## Phase 1A Linux
+
+Build from the Politburo checkout with `hopaganda-proto`, `hopaganda-render` and `hopaganda-relay` checked out
+beside it. Use stable Rust, a C compiler, CMake, Clang and libclang. The dependency list under the broker build
+also covers these build tools. Keep the Cargo lockfile for reproducible registry dependency versions.
+
+```bash
+cargo build --release --locked
+cargo test --locked --offline
+```
+
+Install the binary and a copy of [the example configuration](../politburo.example.toml). Use the installation
+and systemd commands below, with `target/release/hopaganda-politburo` as the binary and the edited copy as the
+configuration. Provide separate operator and device certificate/key paths, with private key access restricted
+to the service account. Keep the operator address private unless it needs wider exposure.
+Set the MQTT host to the DNS name in its certificate, install the trusted broker CA and put the Politburo account
+password in the configured password file, readable only by the service account and host administrators.
+The service verifies the broker over TLS 1.3 and keeps accepting operator edits during broker outages.
+
+With the service stopped and its state directory owned by the service account, initialize the despot password
+and register each relay ID. Use the actual relay ID in place of the fictional example:
+
+```bash
+sudo -u politburo /usr/local/bin/hopaganda-politburo admin bootstrap
+sudo -u politburo /usr/local/bin/hopaganda-politburo admin add-relay 001122334455
+```
+
+Use `admin reset-password` with the service stopped to replace a bootstrapped password. The new server process
+accepts the replacement password and requires every operator to sign in again. The operator browser starts at
+`/login`; each operator API route uses that listener. The device port exposes `GET /health`.
+
+For Phase 1A, use the RMQTT TLS listener and RAM retainer described below with static accounts. In
+`rmqtt.toml`, set `plugins.default_startups = ["rmqtt-retainer"]`; keep the built-in ACL enabled. Skip the
+callback and management token setup. Limit the ACL file to the broker account and host administrators.
+Use separate strong passwords and client IDs. The following entries show one fictional relay. Add one
+CONNECT, subscribe and publish rule per relay before the final deny:
+
+```toml
+disconnect_if_pub_rejected = true
+rules = [
+  ["allow", { user = "politburo", clientid = "politburo", protocol = 4, password = "replace-fictional-central-password" }, "connect"],
+  ["allow", { user = "politburo", clientid = "politburo" }, "publish", ["hopaganda/v1/relay/+/set"]],
+  ["allow", { user = "politburo", clientid = "politburo" }, "subscribe", [{ eq = "hopaganda/v1/relay/+/reported" }]],
+  ["allow", { user = "relay-001122334455", clientid = "001122334455", protocol = 4, password = "replace-fictional-relay-password" }, "connect"],
+  ["allow", { user = "relay-001122334455", clientid = "001122334455" }, "subscribe", [{ eq = "hopaganda/v1/relay/001122334455/set" }]],
+  ["allow", { user = "relay-001122334455", clientid = "001122334455" }, "publish", [{ eq = "hopaganda/v1/relay/001122334455/reported" }]],
+  ["deny", "all"]
+]
+```
+
+Delivery is covered in the [service API](service.md#phase-1a-api). The portable simulator can process central
+content and serve simulated BLE displays. It currently reports relay-local revisions from the standalone
+core. Managed relay firmware must report the central revision for Politburo to record acceptance.
+
+### Database snapshots
+
+The running service takes one snapshot per UTC day under `state_dir/snapshots`. The filename uses the UTC Unix
+day number. Keep copies according to the host's backup policy. To take a named snapshot, stop the service
+and run the console command as the service account:
+
+```bash
+sudo -u politburo /usr/local/bin/hopaganda-politburo snapshot /var/lib/politburo/manual-snapshot.db
+```
+
+Choose a new path in an existing directory writable by the service account. The command stages `VACUUM INTO`
+in that directory and publishes the completed file without replacing an earlier copy. A leading
+`.politburo-incomplete-` directory is private staging and can be removed after the process has stopped.
+The destination directory must have a UTF-8 path without single quotes.
+
+To rehearse a restore, copy a completed snapshot as `politburo.db` into a fresh private state directory
+without WAL or other sidecar files. Use a disposable configuration with that state directory, isolated TLS
+ports and a separate broker and client ID. Verify object edits and retained republishing. Keep the original
+database and its associated files together if moving them aside for recovery. See the [deployment
+plan](deployment.md#local-and-host-recovery) for recovery steps when later pilot features are in use.
 
 ## Install RMQTT 0.24.0
 
@@ -51,6 +122,8 @@ toolchain and CMake.
 Expected version begins with `rmqtt/0.24.0`. [Rust installation](https://rust-lang.org/tools/install/)
 
 ## Configure the broker
+
+Use the static ACL above in Phase 1A. The callback and management API setup below is for Phase 1B.
 
 Set the two input paths, then run the block. The certificate chain begins with the server certificate. The private
 key must be usable by an unattended service. Keep the trust certificate handed to relays separate from these files.
@@ -247,11 +320,8 @@ remain commissioning checks.
 
 ## Politburo package contract
 
-These commands are the intended first-release interface. Run them after obtaining the built Rust binary and its
-matching sample configuration. The sample configuration will bind device HTTPS, operator HTTPS and loopback
-broker callbacks separately, and store the embedded Turso database and relay archives under the state directory.
-Both HTTPS listeners will enforce TLS 1.3 and serve HTTP/1.1.
-The broker adapter reads `/etc/politburo/rmqtt-admin.token` to disconnect revoked clients on loopback.
+Install the Phase 1A binary and edited sample configuration. The command bootstraps the despot
+on a fresh database. Use `admin reset-password` to replace an existing password.
 
 ```bash
 POLITBURO_BIN=./hopaganda-politburo
@@ -265,16 +335,13 @@ POLITBURO_CONFIG=./politburo.toml
   sudo install -d -o politburo -g politburo -m 0700 /var/lib/politburo
   sudo install -m 0755 "$POLITBURO_BIN" /usr/local/bin/hopaganda-politburo
   sudo install -o root -g politburo -m 0640 "$POLITBURO_CONFIG" /etc/politburo/politburo.toml
-  sudo -u politburo /usr/local/bin/hopaganda-politburo --config /etc/politburo/politburo.toml admin reset-password
+  sudo -u politburo /usr/local/bin/hopaganda-politburo --config /etc/politburo/politburo.toml admin bootstrap
 )
 ```
 
-Before enabling the unit, set the site DNS names and certificate/key paths in the configuration, install the TLS
-files with access limited to the service, and verify that the callback address stays on loopback. Backups and
-daily Turso snapshots use the persistent state directory. Keep the revocation journal as a separate file there.
-Preserve the live journal on a Turso-only restore. Review later revocations manually after a full VM restore.
-Inspect a completed snapshot with alternate tools while keeping them off the live database.
-[Restore procedures](deployment.md#local-and-host-recovery)
+Before enabling the unit, set the DNS names and certificate/key paths in the configuration, and install the TLS
+files with access limited to the service. Phase 1A stores daily snapshots under the persistent state directory.
+The callback listener, relay archives and revocation journal belong to later phases.
 
 ```bash
 sudo tee /etc/systemd/system/politburo.service >/dev/null <<'UNIT'
@@ -307,7 +374,6 @@ sudo systemctl enable --now politburo.service
 sudo journalctl -u politburo.service -n 50 --no-pager
 ```
 
-Use the release CLI to reset the despot password from the server console while the service is stopped. Start
-Politburo again before opening enrollment in the operator GUI. Enroll a test relay, check the selected display
-policy, and confirm the relay's automatic backup arrives.
-[Deployment and recovery](deployment.md)
+Check the device listener at `/health`, sign in to the operator listener and use the content API to
+assign a default to a registered test relay. Verify the retained publication and rehearse a snapshot
+restore before commissioning. [Deployment and recovery](deployment.md)

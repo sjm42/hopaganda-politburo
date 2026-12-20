@@ -2,17 +2,20 @@
 
 <img src="images/hopaganda-logo.png" alt="Hopaganda logo" width="420">
 
-Optional central service for managing visitor information signs. An operator edits one guest network, previews it and assigns it to several signs. A later integration can rotate just the password through REST. The server tracks what each sign has actually displayed.
+Optional central service for managing visitor information signs. Phase 1A implements the Linux write path.
+The despot can sign in over HTTPS, create and version typed content, preview a reference E1002 PNG and assign
+one default per relay. Politburo queues updates durably while the MQTT broker is down and rebuilds retained
+content when it reconnects. A device HTTPS listener serves a health check.
 
-**Design stage.** Standalone BLE delivery is working on the bench. Managed relays enroll and upload backups over
-HTTPS, and use a shared MQTT broker for content, settings and fleet reports. One despot account approves devices
-and sees a site-grouped summary of missing devices, pending changes and firmware versions. Each relay has one
-central default and one display policy. Managed relays serve cached state during outages.
+The [Phase 1A runbook](docs/install-debian.md#phase-1a-linux) covers the stable Rust build, console setup,
+static broker accounts and database snapshots. After dependencies are fetched, `cargo test --locked --offline`
+runs without a broker or network access. The service and firmware advance independently through the managed
+[implementation plan](docs/implementation-plan.md).
 
 | Guide | Purpose |
 |---|---|
 | [Implementation plan](docs/implementation-plan.md) | Pilot scope, implementation sequence and acceptance checks |
-| [Decision record](docs/decisions.md) | Settled pilot decisions and the remaining open question |
+| [Decision record](docs/decisions.md) | Settled pilot decisions |
 | [Debian install runbook](docs/install-debian.md) | Paste-ready TLS broker build, configuration, systemd and verification commands |
 | [Service and API design](docs/service.md) | Content ownership, enrollment and offline reconciliation |
 | [Debian and RMQTT deployment plan](docs/deployment.md) | Infrastructure, broker authorization and acceptance checks |

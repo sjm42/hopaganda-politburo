@@ -45,3 +45,7 @@ rustc-ice-*.txt
 *.bin.*
 *.backup
 *.backup.*
+/politburo.toml
+/state/
+*.db
+*.db-*

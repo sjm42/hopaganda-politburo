@@ -1,0 +1,47 @@
+[package]
+name = "hopaganda-politburo"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+anyhow = "1"
+argon2 = "0.5"
+axum = { version = "0.8", default-features = false, features = ["form", "http1", "json", "tokio"] }
+clap = { version = "4.5", features = ["derive"] }
+getrandom = "0.4"
+hex = "0.4"
+hopaganda-proto = { path = "../hopaganda-proto", features = ["json"] }
+hopaganda-render = { path = "../hopaganda-render", features = ["proto", "png"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["service", "tokio"] }
+rpassword = "7"
+rumqttc = { version = "0.25", default-features = false, features = ["use-rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+rustls-pemfile = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+subtle = "2"
+tempfile = "3"
+tera = { version = "1.20", default-features = false }
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false }
+toml = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+turso = { version = "=0.8.4", default-features = false, features = ["pure-rust-crypto"] }
+
+[dev-dependencies]
+rustls = { version = "0.23", default-features = false, features = ["tls12"] }
+hopaganda-relay = { path = "../hopaganda-relay" }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+tower = { version = "0.5", features = ["util"] }
+
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0
