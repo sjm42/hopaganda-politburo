@@ -473,6 +473,12 @@ async fn policy_form_rejects_invalid_fields_and_publishes_only_valid_records() {
     }))
     .unwrap();
     let json_headers = [headers[0], headers[1], ("accept", "application/json")];
+    let bad_ca = serde_json::json!([{"ssid":"fixture","password":"fixture-password","ca":"bad\0text"}]).to_string();
+    let partial =
+        serde_json::json!([{"ssid":"fixture","password":"fixture-password","address":"192.0.2.7"}]).to_string();
+    let short = serde_json::json!([{"ssid":"fixture","password":"short"}]).to_string();
+    let enterprise =
+        serde_json::json!([{"ssid":"fixture","password":"fixture-password","username":"fixture"}]).to_string();
     for (field, bad) in [
         ("heartbeat_s", "3601"),
         ("telemetry_s", "59"),
@@ -480,11 +486,17 @@ async fn policy_form_rejects_invalid_fields_and_publishes_only_valid_records() {
         ("oled_timeout_s", "86401"),
         ("oled_timeout_s", "-1"),
         ("time_zone", "Invalid zone"),
+        ("time_zone", "Europe/Helsinki"),
+        ("time_zone", "EET-2EEST,M13.5.0,M10.5.0"),
         ("hostname", "bad host"),
         ("ntp", "bad host"),
         ("wifi", "[]"),
         ("wifi", "{"),
         ("wifi", large_wifi.as_str()),
+        ("wifi", bad_ca.as_str()),
+        ("wifi", partial.as_str()),
+        ("wifi", short.as_str()),
+        ("wifi", enterprise.as_str()),
         ("display_defaults", r#"{"hostname":"forced"}"#),
     ] {
         let response = request(&gui, "POST", &path, &json_headers, submitted(field, bad)).await;

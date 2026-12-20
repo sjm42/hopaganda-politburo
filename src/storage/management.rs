@@ -25,6 +25,7 @@ use super::*;
 mod artifacts;
 mod enrollment;
 mod policy;
+mod relay_limits;
 mod reports;
 mod revocation;
 

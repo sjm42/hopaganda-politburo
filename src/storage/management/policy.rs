@@ -1,3 +1,4 @@
+use super::relay_limits;
 use super::*;
 use hopaganda_proto::managed::Validate;
 
@@ -37,18 +38,13 @@ impl Policy {
         if !hopaganda_proto::settings::valid_hostname(&relay.hostname) {
             return Err(field_error("hostname", HOSTNAME_HELP));
         }
-        // Import uses the same protocol validators for these fields as RelaySettings.
-        Import {
-            time_zone: relay.time_zone.clone(),
-            ..Import::default()
-        }
-        .validate()
-        .map_err(|_| {
-            field_error(
+        if !relay_limits::valid_time_zone(&relay.time_zone) {
+            return Err(field_error(
                 "time_zone",
-                "Use a POSIX time zone of up to 64 visible ASCII characters, or leave it empty for UTC.",
-            )
-        })?;
+                "Use a POSIX time zone such as UTC0 or leave it empty for UTC.",
+            ));
+        }
+        // Import uses the same protocol NTP host validator as RelaySettings.
         Import {
             ntp: relay.ntp.clone(),
             ..Import::default()
@@ -63,9 +59,23 @@ impl Policy {
         if relay.wifi.is_empty() {
             return Err(field_error("wifi", "Add at least one Wi-Fi profile."));
         }
-        Import { wifi: relay.wifi.clone(), ..Import::default() }.validate().map_err(|_| {
-            field_error("wifi", "Use up to three valid Wi-Fi profiles with distinct SSIDs. Check their network names, credentials and addresses.")
-        })?;
+        if relay.wifi.len() > managed::MAX_PROFILES
+            || relay
+                .wifi
+                .iter()
+                .enumerate()
+                .any(|(i, profile)| relay.wifi[..i].iter().any(|prior| prior.ssid == profile.ssid))
+        {
+            return Err(field_error(
+                "wifi",
+                "Use up to three valid Wi-Fi profiles with distinct SSIDs.",
+            ));
+        }
+        for profile in &relay.wifi {
+            if let Some(message) = relay_limits::wifi_error(profile) {
+                return Err(field_error("wifi", message));
+            }
+        }
         let defaults = &self.display_defaults;
         if defaults.profiles.is_some() || defaults.hostname.is_some() {
             return Err(field_error(
@@ -230,7 +240,6 @@ impl Database {
     }
 
     pub async fn set_policy(&self, id: DeviceId, proposed: Policy) -> Result<()> {
-        proposed.validate_fields()?;
         let key = id.to_string();
         let tx = self.connection.unchecked_transaction().await?;
         let old = policy(&tx, id).await?;
@@ -339,6 +348,7 @@ pub(super) fn config<'a>(
     revision: i64,
     names: impl Iterator<Item = &'a str>,
 ) -> Result<Vec<u8>> {
+    policy.validate_fields()?;
     let config = RelayConfig {
         v: managed::VERSION,
         relay,
@@ -347,8 +357,11 @@ pub(super) fn config<'a>(
         relay_settings: policy.relay_settings.clone(),
         display_defaults: policy.display_defaults.clone(),
     };
+    let defaults = DisplaySettings::defaults();
+    let longest = "x".repeat(hopaganda_proto::settings::MAX_HOSTNAME_BYTES);
+    config.display_record(&longest).or(&defaults).encode()?;
     for name in names {
-        config.display_record(name).encode()?;
+        config.display_record(name).or(&defaults).encode()?;
     }
     Ok(managed::encode(&config)?)
 }
