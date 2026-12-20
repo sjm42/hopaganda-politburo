@@ -11,6 +11,8 @@ The operator GUI uses the relay's Hopaganda branding and adapts to phone and des
 its templates, stylesheet, logo and icon in the binary.
 Use **Content** to create and edit sign templates, preview a draft for the E1002 and then assign the saved item on a
 relay's **Default content** panel.
+The relay page shows delivery for content, settings and the approved display list, with observation times and any
+settings or display-list refusals reported by the relay.
 
 The [Debian runbook](docs/install-debian.md#build-and-set-up-politburo) covers TLS, RMQTT callbacks and recovery.
 After dependencies are fetched, `cargo test --locked --offline` runs without a broker. The

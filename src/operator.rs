@@ -139,15 +139,18 @@ async fn enrollment(
 
 async fn relay_page(State(app): State<Operator>, Path(id): Path<DeviceId>, headers: HeaderMap) -> Result<Html<String>> {
     let checked = session(&app, &headers)?;
-    let (mut policy, displays, files, mut status, entries, default_content) = app
+    let (mut policy, displays, files, mut status, delivery, entries, default_content) = app
         .storage
         .call(move |db| {
             Box::pin(async move {
+                let status = db.observed_rows(id).await?;
+                let delivery = db.delivery(id, &status).await?;
                 Ok((
                     db.relay_policy(id).await?,
                     db.pairing_rows(id).await?,
                     db.firmware_rows().await?,
-                    db.observed_rows(id).await?,
+                    status,
+                    delivery,
                     db.content_entries().await?,
                     db.default_content(id).await?,
                 ))
@@ -179,10 +182,25 @@ async fn relay_page(State(app): State<Operator>, Path(id): Path<DeviceId>, heade
     context.insert("wifi", &serde_json::to_string_pretty(&settings.wifi)?);
     context.insert("defaults", &serde_json::to_string_pretty(&policy.display_defaults)?);
     context.insert("no_personal", &no_personal);
-    context.insert("displays", &displays);
+    let pairings = [
+        ("pending", "Pending"),
+        ("approved", "Approved"),
+        ("rejected", "Rejected"),
+    ]
+    .map(|(decision, label)| {
+        let rows: Vec<_> = displays.iter().filter(|display| display.decision == decision).collect();
+        serde_json::json!({"label": label, "rows": rows})
+    });
+    context.insert("pairings", &pairings);
     context.insert("files", &files);
     context.insert("content_entries", &entries);
     context.insert("default_content", &default_content);
+    context.insert("delivery", &delivery);
+    context.insert(
+        "availability",
+        &status.iter().find(|row| row["topic"] == "availability"),
+    );
+    status.retain(|row| row["topic"] != "availability");
     for row in &mut status {
         row["payload_text"] = serde_json::Value::String(serde_json::to_string_pretty(&row["payload"])?);
     }

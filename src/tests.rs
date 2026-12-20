@@ -156,7 +156,7 @@ async fn coalescing_survives_restart_and_old_ack() {
     let (store, _) = Storage::open(dir.path(), false).await.unwrap();
     assert_eq!(next(&store).await.as_ref(), Some(&latest));
     let mut stale = accepted_report(RELAY_A, assignment.revision);
-    assert!(!mqtt::ingest(&store, &stale).await.unwrap());
+    assert!(mqtt::ingest(&store, &stale).await.unwrap());
     stale.topic = format!("hopaganda/v1/relay/{RELAY_B}/reported");
     assert!(!mqtt::ingest(&store, &stale).await.unwrap());
     let future = accepted_report(RELAY_A, latest.generation + 1);

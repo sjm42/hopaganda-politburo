@@ -244,8 +244,9 @@ pub async fn ingest(storage: &Storage, publish: &Publish) -> crate::error::Resul
         if sender != relay || target != relay {
             return Ok(false);
         }
+        let retained = publish.retain;
         return storage
-            .call(move |db| Box::pin(db.accept_report(relay, revision)))
+            .call(move |db| Box::pin(db.accept_report(relay, revision, retained)))
             .await;
     }
 

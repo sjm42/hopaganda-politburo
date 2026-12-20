@@ -24,6 +24,7 @@ pub use management::{Collection, ImportChoices, MqttIdentity, Policy, digest};
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001_initial.sql"),
     include_str!("../migrations/002_managed.sql"),
+    include_str!("../migrations/003_delivery.sql"),
 ];
 const DAY_MS: i64 = 86_400_000;
 
@@ -431,21 +432,28 @@ impl Database {
     }
 
     pub async fn ack_stream(&self, relay: String, stream: String, generation: i64) -> Result<()> {
+        let tx = self.connection.unchecked_transaction().await?;
+        tx.execute(
+            "INSERT INTO published_streams VALUES (?1, ?2, ?3, ?4) ON CONFLICT(relay_id, stream)
+             DO UPDATE SET revision=excluded.revision, acknowledged_ms=excluded.acknowledged_ms
+             WHERE excluded.revision >= published_streams.revision",
+            params![relay.clone(), stream.clone(), generation, now_ms()?],
+        )
+        .await?;
         if stream == "set" {
-            self.connection
-                .execute(
-                    "DELETE FROM outbox WHERE relay_id=?1 AND generation=?2",
-                    params![relay, generation],
-                )
-                .await?;
+            tx.execute(
+                "DELETE FROM outbox WHERE relay_id=?1 AND generation=?2",
+                params![relay, generation],
+            )
+            .await?;
         } else {
-            self.connection
-                .execute(
-                    "DELETE FROM managed_outbox WHERE relay_id=?1 AND stream=?2 AND generation=?3",
-                    params![relay, stream, generation],
-                )
-                .await?;
+            tx.execute(
+                "DELETE FROM managed_outbox WHERE relay_id=?1 AND stream=?2 AND generation=?3",
+                params![relay, stream, generation],
+            )
+            .await?;
         }
+        tx.commit().await?;
         Ok(())
     }
 
@@ -467,17 +475,19 @@ impl Database {
         Ok(())
     }
 
-    pub async fn accept_report(&self, relay: DeviceId, revision: u64) -> Result<bool> {
+    pub async fn accept_report(&self, relay: DeviceId, revision: u64, retained: bool) -> Result<bool> {
         let Ok(revision) = i64::try_from(revision) else {
             return Ok(false);
         };
+        let observed = if retained { None } else { Some(now_ms()?) };
         let changed = self
             .connection
             .execute(
                 "UPDATE relays SET accepted_revision=?2, accepted_received_ms=?3
-                 WHERE id=?1 AND (accepted_revision IS NULL OR accepted_revision < ?2)
-                   AND EXISTS (SELECT 1 FROM desired WHERE relay_id=?1 AND revision=?2)",
-                params![relay.to_string(), revision, now_ms()?],
+                 WHERE id=?1 AND (accepted_revision IS NULL OR accepted_revision < ?2
+                    OR (accepted_revision = ?2 AND accepted_received_ms IS NULL AND ?3 IS NOT NULL))
+                   AND EXISTS (SELECT 1 FROM content_revisions WHERE relay_id=?1 AND revision=?2)",
+                params![relay.to_string(), revision, observed],
             )
             .await?;
         Ok(changed != 0)

@@ -189,6 +189,9 @@ The firmware test checked HTTP/1.1 framing on 200 and 206 and rejected out-of-sc
 a VM running Politburo and RMQTT from the [runbook](install-debian.md).
 
 Politburo now has a content library, template editor, draft E1002 preview and relay default assignment.
+The relay page compares the broker-acknowledged revision with reported relay acceptance for each stream. It shows
+the latest reported settings and display-list refusal, separates pending pairings and labels retained presence.
+The v1 content acceptance report has no refusal reason field.
 
 ## Phase 3 · Settings and fleet status
 

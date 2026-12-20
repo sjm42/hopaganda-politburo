@@ -1,4 +1,32 @@
 use super::*;
+use hopaganda_proto::managed::{Accepted, ConfigReported, Refused, RelayStatus, WifiSource};
+use serde_json::Value;
+
+#[derive(Serialize)]
+pub struct Delivery {
+    streams: Vec<Stream>,
+    wifi: Option<WifiSource>,
+    ssid: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Stream {
+    label: &'static str,
+    published: Option<i64>,
+    published_ms: Option<i64>,
+    desired: Option<i64>,
+    accepted: Option<u64>,
+    observed_ms: Option<u64>,
+    refused: Option<Refused>,
+    state: &'static str,
+}
+
+fn reported<T: serde::de::DeserializeOwned>(rows: &[Value], topic: &str) -> Result<Option<T>> {
+    rows.iter()
+        .find(|row| row["topic"] == topic)
+        .map(|row| serde_json::from_value(row["payload"].clone()).map_err(Error::from))
+        .transpose()
+}
 
 impl Database {
     pub async fn mqtt_active(&self, relay: DeviceId) -> Result<bool> {
@@ -76,7 +104,7 @@ impl Database {
             let prior: i64 = old.get(2)?;
             let previous_time: Option<i64> = old.get(1)?;
             let previous_payload: Vec<u8> = old.get(0)?;
-            if previous_payload == payload && (topic != "availability" || retained || prior == 0) {
+            if previous_payload == payload && (topic != "availability" || retained) {
                 return Ok(false);
             }
             if (topic == "availability" && retained && prior == 0)
@@ -121,5 +149,95 @@ impl Database {
             }));
         }
         Ok(records)
+    }
+
+    pub async fn delivery(&self, relay: DeviceId, observations: &[Value]) -> Result<Delivery> {
+        let config: Option<ConfigReported> = reported(observations, "config/reported")?;
+        let status: Option<RelayStatus> = reported(observations, "status")?;
+        let id = relay.to_string();
+        let row = required(
+            &self.connection,
+            "SELECT r.accepted_revision, r.accepted_received_ms, d.revision FROM relays r
+             LEFT JOIN desired d ON d.relay_id=r.id WHERE r.id=?1",
+            [&*id],
+        )
+        .await?;
+        let stored_content = (
+            row.get::<Option<i64>>(0)?.map(u64::try_from).transpose()?,
+            row.get::<Option<i64>>(1)?.map(u64::try_from).transpose()?,
+        );
+        let served_content = status.as_ref().map_or((None, None), |report| {
+            (report.content_revision, report.content_revision.and(report.observed_ms))
+        });
+        let (content_revision, content_time) = stored_content.max(served_content);
+        let config_time = config.as_ref().and_then(|report| report.observed_ms);
+        let mut streams = Vec::new();
+        for (stream, label, acceptance, observed_ms) in [
+            (
+                "set",
+                "Content",
+                Accepted {
+                    revision: content_revision,
+                    refused: None,
+                },
+                content_time,
+            ),
+            (
+                "config",
+                "Settings",
+                config.as_ref().map_or(Accepted::default(), |r| r.settings),
+                config_time,
+            ),
+            (
+                "displays",
+                "Displays",
+                config.as_ref().map_or(Accepted::default(), |r| r.displays),
+                config_time,
+            ),
+        ] {
+            let desired = if stream == "set" {
+                row.get(2)?
+            } else {
+                first(
+                    &self.connection,
+                    "SELECT revision FROM managed_desired WHERE relay_id=?1 AND stream=?2",
+                    params![id.clone(), stream],
+                )
+                .await?
+                .map(|row| row.get::<i64>(0))
+                .transpose()?
+            };
+            let published = first(
+                &self.connection,
+                "SELECT revision, acknowledged_ms FROM published_streams WHERE relay_id=?1 AND stream=?2",
+                params![id.clone(), stream],
+            )
+            .await?;
+            let (published, published_ms) = match published {
+                Some(row) => (Some(row.get::<i64>(0)?), Some(row.get::<i64>(1)?)),
+                None => (None, None),
+            };
+            let state = match published {
+                Some(revision) if acceptance.revision == Some(u64::try_from(revision)?) => "delivered",
+                Some(_) => "pending",
+                None if desired.is_some() => "pending",
+                None => "unknown",
+            };
+            streams.push(Stream {
+                label,
+                published,
+                published_ms,
+                desired: desired.filter(|r| Some(*r) != published),
+                accepted: acceptance.revision,
+                observed_ms,
+                refused: acceptance.refused,
+                state,
+            });
+        }
+        Ok(Delivery {
+            streams,
+            wifi: config.as_ref().map(|report| report.wifi),
+            ssid: config.and_then(|report| report.ssid),
+        })
     }
 }

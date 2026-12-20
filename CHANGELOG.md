@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Add a content library and editor with draft E1002 previews, plus default content assignment on each relay page.
+- Show broker publication, relay acceptance and reported refusals for each delivery stream. Separate pending and
+  approved display pairings and label retained availability as prior evidence.
 
 - Implemented the Phase 1A Linux service with TLS 1.3 operator and device listeners, despot login and a cookie-authenticated content API.
 - Added embedded Turso migrations, a durable MQTT outbox, broker reconnect reconciliation and atomic database snapshots.

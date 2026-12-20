@@ -234,3 +234,11 @@ if (assignment) {
     }
   });
 }
+
+for (const time of document.querySelectorAll("time[data-utc-ms]")) {
+  const date = new Date(Number(time.dataset.utcMs));
+  if (Number.isFinite(date.getTime())) {
+    time.dateTime = date.toISOString();
+    time.textContent = date.toISOString().replace("T", " ").replace("Z", " UTC");
+  }
+}

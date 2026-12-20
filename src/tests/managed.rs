@@ -851,6 +851,18 @@ async fn managed_reports_keep_observed_times_and_check_scope() {
         .await
         .unwrap();
     let displays: RelayDisplays = managed::decode(&publication(&store, "displays").await).unwrap();
+    let object = super::create(&store, "Bench sign", "Welcome to the workshop").await;
+    let assignment = super::assign(&store, RELAY_A, object.id).await;
+    publication(&store, "set").await;
+    assert!(
+        mqtt::ingest(&store, &super::accepted_report(RELAY_A, assignment.revision))
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        store.call(|db| Box::pin(db.received(RELAY_A))).await.unwrap(),
+        (Some(assignment.revision), None)
+    );
     let report = ConfigReported {
         v: 1,
         relay: RELAY_A,
@@ -870,11 +882,12 @@ async fn managed_reports_keep_observed_times_and_check_scope() {
     assert!(mqtt::ingest(&store, &first).await.unwrap());
     assert!(!mqtt::ingest(&store, &first).await.unwrap());
 
-    let status: RelayStatus = managed::decode(
+    let mut status: RelayStatus = managed::decode(
         br#"{"v":1,"relay":"001122334455","observed_ms":60,"mode":"managed",
         "model":"Wio-LR2021","firmware":"1.3.0","uptime_s":50,"displays":1}"#,
     )
     .unwrap();
+    status.content_revision = Some(assignment.revision as u64);
     assert!(
         mqtt::ingest(&store, &message("status", managed::encode(&status).unwrap(), false))
             .await
@@ -946,6 +959,67 @@ async fn managed_reports_keep_observed_times_and_check_scope() {
     );
     let rows = store.call(|db| Box::pin(db.observed_rows(RELAY_A))).await.unwrap();
     assert!(rows[0]["observed_ms"].is_number() && rows[0]["prior"] == false);
+
+    store
+        .call(|db| {
+            Box::pin(async move {
+                let mut policy = db.relay_policy(RELAY_A).await?;
+                policy.relay_settings.hostname = "changed-workshop".into();
+                db.set_policy(RELAY_A, policy).await
+            })
+        })
+        .await
+        .unwrap();
+    let refused: RelayConfig = managed::decode(&publication(&store, "config").await).unwrap();
+    let mut report = report;
+    report.observed_ms = Some(62);
+    report.settings.refused = Some(managed::Refused {
+        revision: refused.revision,
+        reason: managed::Refusal::Storage,
+    });
+    assert!(
+        mqtt::ingest(
+            &store,
+            &message("config/reported", managed::encode(&report).unwrap(), false)
+        )
+        .await
+        .unwrap()
+    );
+
+    let gui = operator(&store);
+    let (cookie, _) = session(&gui).await;
+    let page = request(
+        &gui,
+        "GET",
+        &format!("/manage/relays/{RELAY_A}"),
+        &[("cookie", &cookie)],
+        "",
+    )
+    .await;
+    assert_eq!(page.status(), StatusCode::OK);
+    let html = String::from_utf8(body(page).await).unwrap();
+    for (label, state) in [
+        ("Content", "delivered"),
+        ("Settings", "pending"),
+        ("Displays", "delivered"),
+    ] {
+        let card = html
+            .split_once(&format!("{label} delivery\">"))
+            .unwrap()
+            .1
+            .split("</section>")
+            .next()
+            .unwrap();
+        assert!(card.contains(&format!(">{state}</span>")), "{card}");
+        if label == "Settings" {
+            assert!(card.contains(&format!("{} · <code>storage</code>", refused.revision)));
+        }
+        if label == "Content" {
+            assert!(card.contains("data-utc-ms=\"60\""));
+        }
+    }
+    assert!(html.contains("transition observed"));
+    assert!(html.contains("<h3>Pending</h3>") && html.contains("<h3>Approved</h3>"));
 }
 
 #[tokio::test]

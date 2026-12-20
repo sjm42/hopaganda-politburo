@@ -7,6 +7,7 @@
       <h1>Relay <span class="device-id">{{ id }}</span></h1>
       <nav class="section-links" aria-label="On this page">
         <a href="#default-content">Default content</a>
+        <a href="#delivery">Delivery</a>
         <a href="#policy">Policy</a>
         <a href="#pairings">Pairings</a>
         <a href="#observations">Observations</a>
@@ -36,6 +37,46 @@
     {% else %}
     <p><a href="/content/new">Create content</a> to assign a default to this relay.</p>
     {% endif %}
+  </section>
+  <section class="panel" id="delivery" aria-labelledby="delivery-title">
+    <h2 id="delivery-title">Relay delivery</h2>
+    <p>Broker availability
+      {% if availability %}
+        <strong>{{ availability.payload }}</strong> ·
+        {% if availability.prior %}prior evidence, time unknown
+        {% else %}transition observed <time data-utc-ms="{{ availability.observed_ms }}">{{ availability.observed_ms }} UTC ms</time>{% endif %}
+      {% else %}<strong>Unknown</strong>{% endif %}
+    </p>
+    <p>Wi-Fi source <strong>{{ delivery.wifi | default(value="Unknown") }}</strong>
+      · SSID <strong>{{ delivery.ssid | default(value="Unknown") }}</strong></p>
+    <div class="fields delivery-streams">
+      {% for stream in delivery.streams %}
+      <section class="delivery-stream" aria-label="{{ stream.label }} delivery">
+        <div class="record-heading">
+          <h3>{{ stream.label }}</h3>
+          <span class="badge kind{% if stream.state == 'delivered' %} on{% elif stream.state == 'pending' %} warn{% endif %}">{{ stream.state }}</span>
+        </div>
+        <dl>
+          <dt>Last published</dt>
+          <dd>{{ stream.published | default(value="Unknown") }}
+            {% if stream.published_ms %}<small>Broker acknowledged <time data-utc-ms="{{ stream.published_ms }}">{{ stream.published_ms }} UTC ms</time></small>{% endif %}
+          </dd>
+          {% if stream.desired %}<dt>Awaiting publication</dt><dd>{{ stream.desired }}</dd>{% endif %}
+          <dt>Last accepted</dt>
+          <dd>{{ stream.accepted | default(value="Unknown") }}
+            <small>{% if stream.observed_ms %}Reported <time data-utc-ms="{{ stream.observed_ms }}">{{ stream.observed_ms }} UTC ms</time>
+              {% else %}Observation time unknown{% endif %}</small>
+          </dd>
+          {% if stream.refused %}
+          <dt>Last refusal</dt>
+          <dd>{{ stream.refused.revision }} · <code>{{ stream.refused.reason }}</code></dd>
+          {% elif stream.label == "Content" %}
+          <dt>Refusal reason</dt><dd>Unavailable in content reports</dd>
+          {% endif %}
+        </dl>
+      </section>
+      {% endfor %}
+    </div>
   </section>
   {% if no_personal %}
   <p class="notice">Displays have no WPA-Personal profile for maintenance Wi-Fi.</p>
@@ -122,9 +163,11 @@
 
   <section class="panel" id="pairings" aria-labelledby="pairings-title">
     <h2 id="pairings-title">Display pairings</h2>
-    {% if displays %}
+    {% for group in pairings %}
+    <h3>{{ group.label }}</h3>
+    {% if group.rows %}
     <ul class="records">
-      {% for display in displays %}
+      {% for display in group.rows %}
       <li>
         <div class="record-heading">
           <h3 class="device-id">{{ display.display }}</h3>
@@ -143,8 +186,9 @@
       {% endfor %}
     </ul>
     {% else %}
-    <p class="hint">No display pairings.</p>
+    <p class="hint">None.</p>
     {% endif %}
+    {% endfor %}
   </section>
 
   <section class="panel" id="observations" aria-labelledby="observations-title">

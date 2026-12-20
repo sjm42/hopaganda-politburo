@@ -510,3 +510,33 @@ small {
 [data-result]:not(:empty) {
   margin-top: 12px;
 }
+
+.delivery-streams {
+  margin-top: 16px;
+}
+
+.delivery-stream {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.delivery-stream dl {
+  margin: 10px 0 0;
+}
+
+.delivery-stream dt {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+
+.delivery-stream dd {
+  margin: 0;
+}
+
+#pairings > h3 {
+  margin-block: 14px 6px;
+}
