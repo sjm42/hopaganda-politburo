@@ -839,6 +839,75 @@ fn message(path: &str, bytes: Vec<u8>, retained: bool) -> Publish {
 }
 
 #[tokio::test]
+async fn fleet_reports_presence_and_ages_status_using_the_configured_heartbeat() {
+    let temp = tempdir().unwrap();
+    let (store, _) = Storage::open(temp.path(), false).await.unwrap();
+    let broker = broker_access();
+    let api = Api::new(store.clone(), broker.clone()).router();
+    enrolled(&store, &api, &broker, RELAY_A, 26).await;
+    let gui = operator(&store);
+    let (cookie, _) = session(&gui).await;
+    let headers = [("cookie", cookie.as_str())];
+    let page = async || {
+        let response = request(&gui, "GET", "/fleet", &headers, "").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        String::from_utf8(body(response).await).unwrap()
+    };
+    let unknown = page().await;
+    assert!(unknown.contains("Unknown") && !unknown.contains(">Missing</small>"));
+    let mut status: RelayStatus = managed::decode(
+        br#"{"v":1,"relay":"001122334455","mode":"managed",
+          "model":"Wio-LR2021","firmware":"1.3.2","build":"fixture-build","uptime_s":500,"displays":0}"#,
+    )
+    .unwrap();
+    assert!(
+        mqtt::ingest(&store, &message("status", managed::encode(&status).unwrap(), true))
+            .await
+            .unwrap()
+    );
+    assert!(!page().await.contains(">Missing</small>"));
+    status.observed_ms = Some(crate::storage::now_ms().unwrap() as u64 - 200_000);
+    assert!(
+        mqtt::ingest(&store, &message("status", managed::encode(&status).unwrap(), true))
+            .await
+            .unwrap()
+    );
+    assert!(
+        mqtt::ingest(&store, &message("availability", b"online".into(), true))
+            .await
+            .unwrap()
+    );
+    let old = page().await;
+    for text in [
+        "managed",
+        "fixture-build",
+        "Prior evidence · time unknown",
+        ">Missing</small>",
+        "0 reported",
+    ] {
+        assert!(old.contains(text), "{text}");
+    }
+
+    store
+        .call(|db| {
+            Box::pin(async move {
+                let mut policy = db.relay_policy(RELAY_A).await?;
+                policy.relay_settings.heartbeat_s = 120;
+                db.set_policy(RELAY_A, policy).await
+            })
+        })
+        .await
+        .unwrap();
+    assert!(
+        mqtt::ingest(&store, &message("availability", b"online".into(), false))
+            .await
+            .unwrap()
+    );
+    let current = page().await;
+    assert!(current.contains("Transition observed") && !current.contains(">Missing</small>"));
+}
+
+#[tokio::test]
 async fn managed_reports_keep_observed_times_and_check_scope() {
     let temp = tempdir().unwrap();
     let (store, _) = Storage::open(temp.path(), false).await.unwrap();

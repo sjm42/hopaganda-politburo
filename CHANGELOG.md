@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a fleet overview with relay mode, presence, firmware, delivery, display counts and missing status.
+
 - Add a content library and editor with draft E1002 previews, plus default content assignment on each relay page.
 - Show broker publication, relay acceptance and reported refusals for each delivery stream. Separate pending and
   approved display pairings and label retained availability as prior evidence.

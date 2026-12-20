@@ -33,6 +33,7 @@ pub struct Setup {
 pub fn routes() -> Router<Operator> {
     Router::new()
         .merge(author::routes())
+        .route("/fleet", get(fleet))
         .route("/manage", get(index))
         .route("/manage/window", post(window))
         .route("/manage/enrollments/{id}", post(enrollment))
@@ -47,6 +48,15 @@ pub fn routes() -> Router<Operator> {
             "/manage/firmware",
             post(upload).layer(DefaultBodyLimit::max(MAX_PACKAGE_BYTES as usize + 16 * 1024)),
         )
+}
+
+async fn fleet(State(app): State<Operator>, headers: HeaderMap) -> Result<Html<String>> {
+    let checked = session(&app, &headers)?;
+    let rows = app.storage.call(|db| Box::pin(db.fleet())).await?;
+    let mut context = view(&checked);
+    context.insert("navigation", "fleet");
+    context.insert("rows", &rows);
+    Ok(Html(app.templates.render("fleet.html", &context)?))
 }
 
 async fn index(State(app): State<Operator>, headers: HeaderMap) -> Result<Html<String>> {

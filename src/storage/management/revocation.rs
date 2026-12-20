@@ -105,6 +105,7 @@ pub struct RelayRow {
     pub relay: DeviceId,
     pub model: String,
     pub firmware: String,
+    pub build: Option<String>,
     pub fenced: bool,
     pub epoch: i64,
     pub revoked: Option<Revocation>,
@@ -163,7 +164,7 @@ impl Database {
         let mut rows = self
             .connection
             .query(
-                "SELECT relay_id, model, firmware, fenced, epoch FROM managed_relays ORDER BY relay_id",
+                "SELECT relay_id, model, firmware, fenced, epoch, build FROM managed_relays ORDER BY relay_id",
                 (),
             )
             .await?;
@@ -176,6 +177,7 @@ impl Database {
                 relay: id,
                 model: row.get(1)?,
                 firmware: row.get(2)?,
+                build: row.get(5)?,
                 fenced: row.get::<i64>(3)? != 0,
                 epoch,
                 revoked: revoked.map(|(r, _)| r.clone()),

@@ -3,6 +3,16 @@ use hopaganda_proto::managed::{Accepted, ConfigReported, Refused, RelayStatus, W
 use serde_json::Value;
 
 #[derive(Serialize)]
+pub struct FleetRow {
+    relay: super::revocation::RelayRow,
+    status: Option<RelayStatus>,
+    availability: Option<Value>,
+    freshness: Option<&'static str>,
+    delivery: Delivery,
+    pending: usize,
+}
+
+#[derive(Serialize)]
 pub struct Delivery {
     streams: Vec<Stream>,
     wifi: Option<WifiSource>,
@@ -29,6 +39,38 @@ fn reported<T: serde::de::DeserializeOwned>(rows: &[Value], topic: &str) -> Resu
 }
 
 impl Database {
+    pub async fn fleet(&self) -> Result<Vec<FleetRow>> {
+        let now = u64::try_from(now_ms()?)?;
+        let mut fleet = Vec::new();
+        for relay in self.relay_rows().await? {
+            let observations = self.observed_rows(relay.relay).await?;
+            let status: Option<RelayStatus> = reported(&observations, "status")?;
+            let heartbeat = self.relay_policy(relay.relay).await?.relay_settings.heartbeat_s;
+            let freshness = status.as_ref().and_then(|report| report.observed_ms).map(|seen| {
+                if now.saturating_sub(seen) > u64::from(heartbeat) * 3_000 {
+                    "Missing"
+                } else {
+                    "Recent"
+                }
+            });
+            let pending = self
+                .pairing_rows(relay.relay)
+                .await?
+                .iter()
+                .filter(|pairing| pairing.decision == "pending")
+                .count();
+            fleet.push(FleetRow {
+                delivery: self.delivery(relay.relay, &observations).await?,
+                availability: observations.into_iter().find(|row| row["topic"] == "availability"),
+                relay,
+                status,
+                freshness,
+                pending,
+            });
+        }
+        Ok(fleet)
+    }
+
     pub async fn mqtt_active(&self, relay: DeviceId) -> Result<bool> {
         self.journal.check()?;
         Ok(self

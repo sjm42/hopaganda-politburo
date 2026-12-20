@@ -540,3 +540,28 @@ small {
 #pairings > h3 {
   margin-block: 14px 6px;
 }
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+.status-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.status-table th,
+.status-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.status-table tr:last-child > * {
+  border-bottom: 0;
+}
+
+.status-table .badge {
+  white-space: nowrap;
+}

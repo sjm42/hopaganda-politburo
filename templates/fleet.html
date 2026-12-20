@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Fleet · Hopaganda Politburo{% endblock title %}
+{% block scripts %}<script src="/assets/content.js" defer></script>{% endblock scripts %}
+{% block content %}
+  <header class="page-heading row">
+    <h1>Fleet</h1>
+    <a class="button" href="/manage">Manage relays</a>
+  </header>
+  {% if rows %}
+  <div class="panel table-scroll" tabindex="0" role="region" aria-label="Fleet overview">
+    <table class="status-table">
+      <thead><tr>
+        <th scope="col">Relay</th><th scope="col">Mode</th><th scope="col">Broker availability</th>
+        <th scope="col">Last relay status</th><th scope="col">Firmware and build</th>
+        <th scope="col">Delivery</th><th scope="col">Displays</th>
+      </tr></thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          <th scope="row">
+            <a class="device-id" href="/manage/relays/{{ row.relay.relay }}">{{ row.relay.relay }}</a>
+            {% if row.relay.revoked %}<small>Revoked</small>
+            {% elif row.relay.fenced %}<small>Publishing fenced</small>{% endif %}
+          </th>
+          <td>{% if row.status %}{{ row.status.mode }}{% else %}Unknown{% endif %}</td>
+          <td>
+            {% if row.availability %}
+              <strong>{{ row.availability.payload }}</strong>
+              {% if row.availability.prior %}<small>Prior evidence · time unknown</small>
+              {% else %}
+              <small>Transition observed <time data-utc-ms="{{ row.availability.observed_ms }}">{{ row.availability.observed_ms }} UTC ms</time></small>
+              {% endif %}
+            {% else %}Unknown{% endif %}
+          </td>
+          <td>
+            {% if row.status and row.status.observed_ms is defined %}
+              <time data-utc-ms="{{ row.status.observed_ms }}">{{ row.status.observed_ms }} UTC ms</time>
+            {% else %}Unknown{% endif %}
+            {% if row.freshness == "Missing" %}<small class="badge danger">Missing</small>{% endif %}
+          </td>
+          <td>
+            {% if row.status %}
+              {{ row.status.firmware }}<small>Build {{ row.status.build | default(value="Unknown") }}</small>
+            {% else %}
+              {{ row.relay.firmware }}<small>Build {{ row.relay.build | default(value="Unknown") }} at enrollment</small>
+            {% endif %}
+          </td>
+          <td>
+            {% for stream in row.delivery.streams %}
+              <div>{{ stream.label }} <span class="badge kind{% if stream.state == 'delivered' %} on{% elif stream.state == 'pending' %} warn{% endif %}">{{ stream.state }}</span></div>
+            {% endfor %}
+          </td>
+          <td>
+            {% if row.status %}{{ row.status.displays }} reported{% else %}Unknown{% endif %}
+            <small>{{ row.pending }} pending</small>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="panel">No relays enrolled.</p>
+  {% endif %}
+{% endblock content %}

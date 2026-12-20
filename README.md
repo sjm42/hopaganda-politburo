@@ -13,6 +13,8 @@ Use **Content** to create and edit sign templates, preview a draft for the E1002
 relay's **Default content** panel.
 The relay page shows delivery for content, settings and the approved display list, with observation times and any
 settings or display-list refusals reported by the relay.
+Open **Fleet** for relay presence, firmware, stream delivery and pairing counts. Status older than three heartbeat
+intervals marks a relay missing.
 
 The [Debian runbook](docs/install-debian.md#build-and-set-up-politburo) covers TLS, RMQTT callbacks and recovery.
 The [local bench runbook](docs/bench.md) runs Politburo and RMQTT from a checkout without a system install.

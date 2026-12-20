@@ -196,6 +196,9 @@ Use the [local bench runbook](bench.md) for checkout-based integration with RMQT
 
 ## Phase 3 · Settings and fleet status
 
+The Fleet page summarizes each enrolled relay, including broker presence, firmware, delivery and pairings.
+An observed relay status older than three configured heartbeat intervals marks the relay missing.
+
 - Central relay settings (time zone, hostname, NTP server, OLED timeout, reporting intervals, Wi-Fi profiles, admin
   token hash, firmware assignment) and display policy (power mode, battery and USB check-in, jitter, refresh, admin
   token hash), in the relay's settings revision; the approved display list has its own. Displays inherit
