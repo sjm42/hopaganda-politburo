@@ -1,6 +1,6 @@
 use hopaganda_proto::{Content, DeviceId, Message, Operation, Target, encode, json};
 use hopaganda_render::{Branding, Document, Profile, Rendered, render};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 
 use crate::error::{Error, Result};
 
@@ -9,8 +9,11 @@ use crate::error::{Error, Result};
 pub struct Submission {
     pub name: String,
     operation: Kind,
+    #[serde(default, deserialize_with = "present")]
     template_id: Option<u16>,
+    #[serde(default, deserialize_with = "present")]
     template_revision: Option<u16>,
+    #[serde(default, deserialize_with = "present")]
     values: Option<json::Strict>,
 }
 
@@ -20,6 +23,11 @@ enum Kind {
     Set,
     Blank,
     RemoveOverride,
+}
+
+// A control operation omits the template fields. A present null still counts as a supplied field.
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(field: D) -> std::result::Result<Option<T>, D::Error> {
+    T::deserialize(field).map(Some)
 }
 
 impl Submission {
@@ -34,7 +42,8 @@ impl Submission {
             (Kind::Set, Some(id), Some(revision), Some(values)) => json::operation(id, revision, values.0)?,
             (Kind::Blank, None, None, None) => Operation::Blank,
             (Kind::RemoveOverride, None, None, None) => Operation::RemoveOverride,
-            _ => return Err(Error::Invalid("set requires template_id, template_revision and values")),
+            (Kind::Set, ..) => return Err(Error::Invalid("set requires template_id, template_revision and values")),
+            _ => return Err(Error::Invalid("control operations omit template fields and values")),
         };
         Ok((name.into(), operation))
     }

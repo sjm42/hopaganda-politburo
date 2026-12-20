@@ -343,6 +343,11 @@ async fn operator_api_contract() {
             .status(),
         StatusCode::PAYLOAD_TOO_LARGE
     );
+    let supplied_null = json!({"name":"Lobby", "operation":"blank", "template_id":null}).to_string();
+    assert_eq!(
+        request(&app, "POST", path, &write, supplied_null).await.status(),
+        StatusCode::BAD_REQUEST
+    );
     let created = request(&app, "POST", path, &write, input.to_string()).await;
     assert_eq!(created.status(), StatusCode::CREATED);
     let object_path = created.headers()[header::LOCATION].to_str().unwrap().to_string();
@@ -411,6 +416,33 @@ async fn operator_api_contract() {
     assert_eq!(
         request(&device, "GET", &object_path, &read, "").await.status(),
         StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn concurrent_editors_cannot_both_replace_the_same_version() {
+    let dir = tempdir().unwrap();
+    let (store, _) = Storage::open(dir.path(), false).await.unwrap();
+    let object = create(&store, "Gallery", "First exhibit").await;
+    let id = object.id;
+    let initial = assign(&store, RELAY_A, id).await;
+    let condition = |name| {
+        let condition = IfMatch::parse(&format!("W/\"foreign\", \"foreign,with,commas\", {}", object.etag())).unwrap();
+        store.call(move |db| Box::pin(db.replace(id, condition, name, Operation::Blank)))
+    };
+    let (a, b) = tokio::join!(condition("Editor A".into()), condition("Editor B".into()));
+    let updated = match (a, b) {
+        (Ok(saved), Err(Error::Stale)) | (Err(Error::Stale), Ok(saved)) => saved,
+        results => panic!("expected one accepted edit and one stale edit: {results:?}"),
+    };
+    assert_eq!(updated.version, object.version + 1);
+    let publication = next(&store).await.unwrap();
+    assert!(publication.generation > initial.revision);
+    assert_eq!(
+        hopaganda_proto::decode_content(&publication.payload, Target::Relay(RELAY_A))
+            .unwrap()
+            .operation,
+        Operation::Blank
     );
 }
 

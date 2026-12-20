@@ -231,17 +231,8 @@ async fn preview(State(app): State<Operator>, Path(id): Path<i64>) -> Result<imp
         image.frame.to_png().map_err(|error| Error::Png(Box::new(error)))
     })
     .await??;
-    Ok((
-        [
-            (header::CONTENT_TYPE, "image/png"),
-            (http_header_preview(), "reference"),
-        ],
-        png,
-    ))
-}
-
-fn http_header_preview() -> header::HeaderName {
-    header::HeaderName::from_static("x-hopaganda-preview")
+    let preview = header::HeaderName::from_static("x-hopaganda-preview");
+    Ok(([(header::CONTENT_TYPE, "image/png"), (preview, "reference")], png))
 }
 
 #[derive(Deserialize)]

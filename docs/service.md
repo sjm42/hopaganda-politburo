@@ -134,8 +134,8 @@ admits at most five attempts per 30 seconds across the one account and runs one 
 }
 ```
 
-For `blank` or `remove_override`, omit both template fields and `values`. The latter returns the relay to its
-welcome screen. GET and PUT on the object URL return its ID, normalized authoring fields, version, Unix
+For `blank` or `remove_override`, submit just `name` and `operation`. Removal returns the relay to its welcome
+screen. GET and PUT on the object URL return its ID, normalized authoring fields, version, Unix
 millisecond update time and strong `ETag`. PUT takes the same body as POST. Supply the returned tag in
 `If-Match`. Missing, stale and malformed preconditions return 428, 412 and 400 respectively. The API requires
 an explicit version tag, and a weak validator cannot match. A no-op keeps the ETag and timestamps. The HTTP

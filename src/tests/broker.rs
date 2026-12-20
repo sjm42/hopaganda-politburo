@@ -48,17 +48,21 @@ impl Broker {
             r#"
 disconnect_if_pub_rejected = true
 rules = [
-    ["allow", {{ user = "politburo", clientid = "politburo", protocol = 4, password = "{CENTRAL_PASSWORD}" }}, "connect"],
+    ["allow", {{ user = "politburo", clientid = "politburo", protocol = 4, password = "{CENTRAL_PASSWORD}" }},
+     "connect"],
     ["allow", {{ user = "politburo", clientid = "politburo" }}, "publish", ["hopaganda/v1/relay/+/set"]],
-    ["allow", {{ user = "politburo", clientid = "politburo" }}, "subscribe", [{{ eq = "hopaganda/v1/relay/+/reported" }}]],
+    ["allow", {{ user = "politburo", clientid = "politburo" }},
+     "subscribe", [{{ eq = "hopaganda/v1/relay/+/reported" }}]],
 "#
         );
         for id in [RELAY_A, RELAY_B] {
             rules += &format!(
                 r#"
     ["allow", {{ user = "{id}", clientid = "hopaganda-{id}", protocol = 4, password = "{RELAY_PASSWORD}" }}, "connect"],
-    ["allow", {{ user = "{id}", clientid = "hopaganda-{id}" }}, "subscribe", [{{ eq = "hopaganda/v1/relay/{id}/set" }}]],
-    ["allow", {{ user = "{id}", clientid = "hopaganda-{id}" }}, "publish", [{{ eq = "hopaganda/v1/relay/{id}/reported" }}]],
+    ["allow", {{ user = "{id}", clientid = "hopaganda-{id}" }},
+     "subscribe", [{{ eq = "hopaganda/v1/relay/{id}/set" }}]],
+    ["allow", {{ user = "{id}", clientid = "hopaganda-{id}" }},
+     "publish", [{{ eq = "hopaganda/v1/relay/{id}/reported" }}]],
 "#
             );
         }
