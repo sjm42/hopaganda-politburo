@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Log the version at startup. The default log filter now shows Politburo's own info events, and `RUST_LOG`
+  replaces it instead of being capped at warnings. Colour codes appear only on a terminal, not in the journal.
+
 ## 1.0.1 (2026-12-21)
 
 - Save content behind a compressing proxy. nginx with gzip weakens the ETag, and the editor now sends it back

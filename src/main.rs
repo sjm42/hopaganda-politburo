@@ -97,8 +97,15 @@ fn backup_retention_days() -> u32 {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    // RUST_LOG replaces the default: warnings from libraries, and Politburo's own startup and daily events.
+    let filter = if std::env::var_os("RUST_LOG").is_some() {
+        tracing_subscriber::EnvFilter::from_default_env()
+    } else {
+        tracing_subscriber::EnvFilter::new("warn,hopaganda_politburo=info")
+    };
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env().add_directive("warn".parse()?))
+        .with_env_filter(filter)
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
         .with_writer(std::io::stderr)
         .init();
     let config: Config = toml::from_str(&std::fs::read_to_string(&cli.config).context("read Politburo config")?)
@@ -157,6 +164,7 @@ async fn administer(storage: &Storage, action: Admin) -> Result<()> {
 }
 
 async fn serve(config: Config) -> Result<()> {
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "Hopaganda Politburo starting");
     let (operator_bind, device_bind) = config.listener_binds()?;
     let (operator_listener, operator_tls) = config.operator.open(operator_bind).await?;
     let (device_listener, device_tls, device_identity) = config.device.open_device(device_bind).await?;

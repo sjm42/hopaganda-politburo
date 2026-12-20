@@ -772,6 +772,10 @@ sudo systemctl enable --now politburo.service
 sudo journalctl -u politburo.service -n 50 --no-pager
 ```
 
+The journal starts each run with `Hopaganda Politburo starting version=…`, then `Politburo listeners ready`.
+Politburo logs its own events at info level and other libraries' warnings. Set `RUST_LOG` in the unit, such as
+`Environment=RUST_LOG=debug`, to replace that filter.
+
 Check the device listener at `/health`, open the enrollment window at `/manage` and enroll a test relay.
 Use the content API to assign a default. Verify retained delivery and rehearse a snapshot restore with the
 current revocation journal before commissioning. [Deployment and recovery](deployment.md)
