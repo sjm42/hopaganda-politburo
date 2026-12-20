@@ -138,6 +138,18 @@ pub(super) async fn enrolled(
     relay: DeviceId,
     seed: u8,
 ) -> Credentials {
+    let credentials = approved_credentials(store, api, broker, relay, seed).await;
+    assert_eq!(confirm(api, &credentials).await.status(), StatusCode::NO_CONTENT);
+    credentials
+}
+
+pub(super) async fn approved_credentials(
+    store: &Storage,
+    api: &Router,
+    broker: &MqttIdentity,
+    relay: DeviceId,
+    seed: u8,
+) -> Credentials {
     store
         .call(|db| Box::pin(async move { db.open_enrollment() }))
         .await
@@ -147,9 +159,7 @@ pub(super) async fn enrolled(
     assert_eq!(response.status(), StatusCode::ACCEPTED);
     assert_eq!(value::<EnrollmentReply>(response).await.state, Decision::Pending);
     decision(store, &enrollment, broker, true).await;
-    let credentials = collected(api, &enrollment.session).await;
-    assert_eq!(confirm(api, &credentials).await.status(), StatusCode::NO_CONTENT);
-    credentials
+    collected(api, &enrollment.session).await
 }
 
 async fn collected(api: &Router, session: &Secret) -> Credentials {
@@ -169,7 +179,7 @@ async fn collect(api: &Router, session: &Secret) -> Response {
     .await
 }
 
-async fn confirm(api: &Router, credentials: &Credentials) -> Response {
+pub(super) async fn confirm(api: &Router, credentials: &Credentials) -> Response {
     request(
         api,
         "POST",

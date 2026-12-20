@@ -5,9 +5,9 @@ device HTTPS listener. A separate HTTPS port serves the operator GUI. Among the 
 port needs site or Internet exposure. Operator exposure is optional and private by default. Keep broker-to-service
 control endpoints private. [Service design](service.md) · [Paste-ready Debian runbook](install-debian.md)
 
-Phase 1A runs the Linux write path with static, TLS-protected broker accounts. Use the [Phase 1A Debian
-instructions](install-debian.md#phase-1a-linux) for installation, snapshots and relay registration. The
-enrollment, broker callback, revocation and relay archive procedures below describe later pilot phases.
+The Linux service implements the device interface, managed MQTT topics and broker callbacks. Use the
+[Debian runbook](install-debian.md#build-and-set-up-politburo) for installation and recovery. Hardware managed
+mode and archive retention are follow-on work.
 
 ## Network and installation
 
@@ -29,9 +29,8 @@ enrollment, broker callback, revocation and relay archive procedures below descr
 4. Build stock RMQTT 0.24.0 as in the runbook. Relays negotiate TLS 1.3 with it. The broker also accepts TLS
    1.2 ([D11](decisions.md#tls-versions-d11)). For each
    relay bind a unique account to the expected client ID and its direction-specific topic permissions. Disable
-   anonymous access and plaintext public listeners. Test denial and revocation of active sessions. A broker
-   plugin or provisioning adapter can issue the account after HTTPS approval. Static accounts can serve a lab
-   slice before that adapter exists. [Pilot topic matrix](https://github.com/sjm42/hopaganda-proto/blob/master/docs/mqtt.md#managed-pilot)
+   anonymous access and plaintext public listeners. Politburo issues the account after HTTPS approval and
+   serves the authorization callbacks on loopback. Test denial and revocation of active sessions. [Pilot topic matrix](https://github.com/sjm42/hopaganda-proto/blob/master/docs/mqtt.md#managed-pilot)
 5. Run both services with monitored restarts. Keep secrets and request bodies out of logs. Take a daily Turso
    snapshot on the VM using `VACUUM INTO`. Keep the revocation journal on the VM outside the database file and
    its snapshot directory. When the host team takes a VM snapshot, include its persistent state volumes.

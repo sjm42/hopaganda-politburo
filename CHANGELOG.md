@@ -8,4 +8,8 @@
 - Added an opt-in RMQTT TLS integration test for static ACLs, delivery and retained rebuild after broker restart.
 - Updated Argon2 to 0.6.0 and Tera to 2.4.0, and refreshed the lockfile. Existing despot password hashes remain usable.
 
+- Added the managed device HTTPS API for enrollment, display pairings, backups, firmware downloads and revision checks.
+- Added relay management pages, independent retained settings and display streams, and observed delivery status.
+- Added RMQTT authentication and ACL callbacks, durable revocation and verified disconnect retries.
+
 No software release yet. This repository versions independently of the wire protocol.

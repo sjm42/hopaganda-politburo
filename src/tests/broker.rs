@@ -418,14 +418,9 @@ async fn rmqtt_managed_callbacks_and_kick() {
         ca: std::fs::read_to_string(&broker.cert).unwrap(),
     };
     let api = Api::new(store.clone(), access.clone()).router();
-    let credentials = super::managed::enrolled(&store, &api, &access, RELAY_A, 20).await;
+    let credentials = super::managed::approved_credentials(&store, &api, &access, RELAY_A, 20).await;
     drop(management);
     broker.start().await;
-    let central = broker.options("politburo", "central", CENTRAL_PASSWORD);
-    let store_2 = store.clone();
-    tasks.spawn(async move { mqtt::run(store_2, central).await.unwrap() });
-    drain(&store).await;
-
     let relay = || {
         broker.options(
             credentials.mqtt.client_id.as_str(),
@@ -435,6 +430,15 @@ async fn rmqtt_managed_callbacks_and_kick() {
     };
     let (client, mut driver) = AsyncClient::new(relay(), 8);
     assert!(matches!(poll(&mut driver).await, Event::Incoming(Packet::ConnAck(_))));
+    assert_eq!(
+        super::managed::confirm(&api, &credentials).await.status(),
+        axum::http::StatusCode::NO_CONTENT
+    );
+    let central = broker.options("politburo", "central", CENTRAL_PASSWORD);
+    let store_2 = store.clone();
+    tasks.spawn(async move { mqtt::run(store_2, central).await.unwrap() });
+    drain(&store).await;
+
     client
         .subscribe_many(["config", "displays"].map(|stream| {
             rumqttc::SubscribeFilter::new(format!("hopaganda/v1/relay/{RELAY_A}/{stream}"), QoS::AtLeastOnce)

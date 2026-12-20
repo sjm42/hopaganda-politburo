@@ -5,7 +5,7 @@ with a TLS-only listener. Use a broker DNS name and a PEM certificate chain and 
 broker trust through enrollment. The device HTTPS certificate and the operator HTTPS certificate are separate
 deployment inputs.
 
-## Phase 1A Linux
+## Build and set up Politburo
 
 Build from the Politburo checkout with `hopaganda-proto`, `hopaganda-render` and `hopaganda-relay` checked out
 beside it. Use stable Rust, a C compiler, CMake, Clang and libclang. The dependency list under the broker build
@@ -24,55 +24,30 @@ Set the MQTT host to the DNS name in its certificate, install the trusted broker
 password in the configured password file, readable only by the service account and host administrators.
 The service verifies the broker over TLS 1.3 and keeps accepting operator edits during broker outages.
 
-With the service stopped and its state directory owned by the service account, initialize the despot password
-and register each relay ID. Use the actual relay ID in place of the fictional example:
+Bootstrap the despot with the installation command below. Use `admin reset-password` with the service stopped
+to change it. The next server process requires a fresh sign-in.
 
-```bash
-sudo -u politburo /usr/local/bin/hopaganda-politburo admin bootstrap
-sudo -u politburo /usr/local/bin/hopaganda-politburo admin add-relay 001122334455
-```
-
-Use `admin reset-password` with the service stopped to replace a bootstrapped password. The new server process
-accepts the replacement password and requires every operator to sign in again. The operator browser starts at
-`/login`; each operator API route uses that listener. The device port exposes `GET /health`.
-
-For Phase 1A, use the RMQTT TLS listener and RAM retainer described below with static accounts. In
-`rmqtt.toml`, set `plugins.default_startups = ["rmqtt-retainer"]`; keep the built-in ACL enabled. Skip the
-callback and management token setup. Limit the ACL file to the broker account and host administrators.
-Use separate strong passwords and client IDs. The following entries show one fictional relay. Add one
-CONNECT, subscribe and publish rule per relay before the final deny:
-
-```toml
-disconnect_if_pub_rejected = true
-rules = [
-  ["allow", { user = "politburo", clientid = "politburo", protocol = 4, password = "replace-fictional-central-password" }, "connect"],
-  ["allow", { user = "politburo", clientid = "politburo" }, "publish", ["hopaganda/v1/relay/+/set"]],
-  ["allow", { user = "politburo", clientid = "politburo" }, "subscribe", [{ eq = "hopaganda/v1/relay/+/reported" }]],
-  ["allow", { user = "relay-001122334455", clientid = "hopaganda-001122334455", protocol = 4, password = "replace-fictional-relay-password" }, "connect"],
-  ["allow", { user = "relay-001122334455", clientid = "hopaganda-001122334455" }, "subscribe", [{ eq = "hopaganda/v1/relay/001122334455/set" }]],
-  ["allow", { user = "relay-001122334455", clientid = "hopaganda-001122334455" }, "publish", [{ eq = "hopaganda/v1/relay/001122334455/reported" }]],
-  ["deny", "all"]
-]
-```
-
-Delivery is covered in the [service API](service.md#phase-1a-api). The portable simulator can process central
-content and serve simulated BLE displays. It currently reports relay-local revisions from the standalone
-core. Managed relay firmware must report the central revision for Politburo to record acceptance.
+Use [broker callbacks](#configure-the-broker) for production accounts. The configuration's
+`[mqtt]` section describes the central publisher. The despot uses **Relay management** at `/manage` to open
+enrollment for 15 minutes. Compare the displayed certificate fingerprint and six-digit relay code on the
+operator and relay pages before approval. Review which settings to import. Provide replacements in the
+relay's policy if the import leaves its Wi-Fi empty. After a relay confirms its credentials, assign default
+content through the operator API and approve its pending displays.
+[Operator API](service.md#phase-1a-api) · [Device interface](service.md#phase-1b-device-interface)
 
 ### Optional integration tests
 
-With RMQTT 0.24.0 available as `rmqttd` on PATH, run the broker test and the fleet simulation explicitly:
+With RMQTT 0.24.0 available as `rmqttd` on PATH, run the opt-in tests:
 
 ```bash
-cargo test --locked --offline rmqtt_tls_delivery_and_restart -- --ignored
-cargo test --locked --offline tests::fleet_load -- --ignored
+cargo test --locked --offline -- --ignored
 ```
 
-Set `RMQTTD` to an absolute binary path to select another installation. The broker test starts and stops its
-own loopback listener with a temporary certificate, fictional accounts and RAM-only retained state. It checks
-retained QoS 1 delivery, rejected credentials and cross-relay subscription, report ingestion and recovery after
-broker restarts. The fleet simulation uses the real portable relay core for 20 relays and 100 BLE display clients
-without a broker. The broker test supplies a separate managed-format acceptance fixture.
+Set `RMQTTD` to an absolute binary path to select another installation. The broker tests start their own
+loopback listeners with temporary TLS and RAM-only retained state. The portable-core test uses fictional
+static accounts and checks retained rebuild. The managed test runs the real callback and disconnect code
+with a contract-based relay client. The fleet simulation uses the real portable core for 20 relays and
+100 BLE display clients without a broker.
 
 ### Database snapshots
 
@@ -92,8 +67,10 @@ The destination directory must have a UTF-8 path without single quotes.
 To rehearse a restore, copy a completed snapshot as `politburo.db` into a fresh private state directory
 without WAL or other sidecar files. Use a disposable configuration with that state directory, isolated TLS
 ports and a separate broker and client ID. Verify object edits and retained republishing. Keep the original
-database and its associated files together if moving them aside for recovery. See the [deployment
-plan](deployment.md#local-and-host-recovery) for recovery steps when later pilot features are in use.
+database and its associated files together if moving them aside for recovery. Carry over the current
+`revocations.jsonl`, `firmware/` and `backups/` separately. Database snapshots contain metadata, while the
+files and the live revocation journal stay in the state directory. A database with enrolled relays requires
+its journal to start. [Deployment and recovery](deployment.md#local-and-host-recovery)
 
 ## Install RMQTT 0.24.0
 
@@ -138,7 +115,10 @@ Expected version begins with `rmqtt/0.24.0`. [Rust installation](https://rust-la
 
 ## Configure the broker
 
-Use the static ACL above in Phase 1A. The callback and management API setup below is for Phase 1B.
+Keep the final deny rule and leave account provisioning to the Politburo callback. Use static accounts only
+with disposable tests. Configure `[broker_control].bind` and `[broker_control].management` to match the
+loopback addresses below. Set `[broker_control].relay_uri` if relays need a different broker endpoint than
+the service uses. The CA file in `[mqtt].ca` must verify the broker identity advertised to relays.
 
 Set the two input paths, then run the block. The certificate chain begins with the server certificate. The private
 key must be usable by an unattended service. Keep the trust certificate handed to relays separate from these files.
@@ -215,6 +195,15 @@ http_acl_req.method = "post"
 http_acl_req.headers = { content-type = "application/x-www-form-urlencoded" }
 http_acl_req.params = { access = "%A", username = "%u", clientid = "%c", topic = "%t" }
 TOML
+```
+
+For the sample configuration, create the central publisher's password file once:
+
+```bash
+if ! sudo test -e /etc/politburo/mqtt-password; then
+  openssl rand -hex 32 |
+    sudo install -o root -g politburo -m 0640 /dev/stdin /etc/politburo/mqtt-password
+fi
 ```
 
 Provision the same broker management token in the service's token file and in RMQTT's loopback API configuration.
@@ -325,21 +314,17 @@ After Politburo is available, also test an enrolled test
 account, a denied cross-relay subscription and an unavailable auth callback. Use test device credentials in
 command-line tools. Keep TCP 9090 bound to loopback.
 
-An earlier TLS 1.3-only variant of this pinned build, identical except for the protocol-version line, passed a
-Linux amd64 loopback smoke test with a disposable callback fixture. Repeat it on the stock build. It negotiated
-TLS 1.3, refused TLS 1.2, delivered retained content and denied invalid logins, cross-relay
-subscriptions, relay writes to central content, and authentication while the callback was unavailable. The loopback
-management API required the bearer token and disconnected an already connected test relay. That relay's reconnection
-was then denied by the fixture. Clean Debian installation, the real Politburo callback and ESP32-S3 interoperability
-remain commissioning checks.
+The automated loopback tests cover the stock broker with the real Politburo callbacks. They exercise retained
+delivery, callback authorization, management API disconnect and denial after revocation. Clean Debian
+installation and ESP32-S3 interoperability remain commissioning checks.
 
 ## Politburo package contract
 
-Install the Phase 1A binary and edited sample configuration. The command bootstraps the despot
+Install the binary and edited sample configuration. The command bootstraps the despot
 on a fresh database. Use `admin reset-password` to replace an existing password.
 
 ```bash
-POLITBURO_BIN=./hopaganda-politburo
+POLITBURO_BIN=./target/release/hopaganda-politburo
 POLITBURO_CONFIG=./politburo.toml
 (
   set -eu
@@ -355,8 +340,10 @@ POLITBURO_CONFIG=./politburo.toml
 ```
 
 Before enabling the unit, set the DNS names and certificate/key paths in the configuration, and install the TLS
-files with access limited to the service. Phase 1A stores daily snapshots under the persistent state directory.
-The callback listener, relay archives and revocation journal belong to later phases.
+files with access limited to the service. Install the MQTT password and management token files before starting.
+Keep the device listener and broker reachable by relays. Keep the operator listener private and all broker
+control endpoints on loopback. The state directory contains the database, its daily snapshots, the revocation
+journal, firmware files and relay archives.
 
 ```bash
 sudo tee /etc/systemd/system/politburo.service >/dev/null <<'UNIT'
@@ -389,6 +376,6 @@ sudo systemctl enable --now politburo.service
 sudo journalctl -u politburo.service -n 50 --no-pager
 ```
 
-Check the device listener at `/health`, sign in to the operator listener and use the content API to
-assign a default to a registered test relay. Verify the retained publication and rehearse a snapshot
-restore before commissioning. [Deployment and recovery](deployment.md)
+Check the device listener at `/health`, open the enrollment window at `/manage` and enroll a test relay.
+Use the content API to assign a default. Verify retained delivery and rehearse a snapshot restore with the
+current revocation journal before commissioning. [Deployment and recovery](deployment.md)

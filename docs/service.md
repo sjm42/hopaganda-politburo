@@ -150,10 +150,41 @@ milliseconds and the MQTT outbox coalesces to the most recent revision per relay
 `GET /api/v1/content/{id}/preview.png` renders the stored object using the built-in E1002 profile and assets.
 The response labels it `X-Hopaganda-Preview: reference`. A removal directive has no preview of its own.
 
-Phase 1A records a relay acceptance only when the topic relay, reporting relay, target and current desired
+Politburo records a relay acceptance only when the topic relay, reporting relay, target and current desired
 revision agree. Replayed acceptance does not refresh its first receipt time. Broker acknowledgement clears
 the matching outbox generation. Keep device acceptance separate from that acknowledgement and from panel
-application. `GET /health` on the device port returns 200 and has no operator routes.
+application. The device port keeps `GET /health` and serves the managed routes below.
+
+### Phase 1B device interface
+
+The device API lives under `/device/v1` on its own HTTPS listener. The open window gates enrollment requests.
+A new attempt replaces the prior attempt for a relay. Pending attempts and unconfirmed credentials expire after
+15 minutes and are discarded on a server restart. Collect is repeatable until confirm. Only the device and MQTT
+credential digests persist. [Shared device API](https://github.com/sjm42/hopaganda-proto/blob/master/docs/device-api.md)
+
+The despot opens the window, compares the relay code and device certificate fingerprint, selects imports,
+and approves or rejects on `/manage`. Imported display rows remain pending until approved. Declining Wi-Fi
+import creates an editable policy draft if no Wi-Fi is available. Politburo issues its first config when the
+despot supplies valid profiles. Only approved names appear on the retained display list. A rename or approval
+advances the display list revision independently of settings. Settings and relay observations are available
+on the relay's operator page.
+
+Config and display lists use separate retained QoS 1 streams. Each transaction stores the exact published bytes
+with the issued revision. A broker acknowledgement clears only the matching outbox generation. Relay and
+display status keep the device's observation time, with unknown time shown explicitly. Retained availability
+is advisory and carries no transition time. New storage evidence preserves the last confirmed panel application.
+
+Device backup uploads are opaque JSON archives. Politburo checks `Content-Digest` and the relay ID in
+`state.device`, durably stores the bytes and returns 201 for a new latest digest or 200 for a repeat. Firmware
+is uploaded on `/manage`, validated as an HGFW display package or an ESP32-S3 relay app image, and assigned in
+relay policy. A relay may download only file digests named by its current or previous issued config. The
+download supports a single HTTP byte range.
+
+A revision check fences publication when the relay has accepted a revision above the last issued on any stream.
+The fence survives restart. Review the relay's state before clearing the fence on its operator page. Revocation
+denies the device token and broker credentials immediately after the journal is synced. Politburo retries the
+broker management call until it confirms the session is offline. Preserve the journal on database restore.
+[Host recovery](deployment.md#local-and-host-recovery)
 
 ## Managed settings and check-in cadence
 
@@ -275,9 +306,8 @@ against the authenticated relay and treat repeat uploads of the same digest as t
 only after durable storage. Store the original bytes and record the archive version, digest and timestamp.
 Keep collection and retry status visible to the despot.
 
-Default archive retention is 30 days, configurable in Politburo Settings. Deduplicate identical retries. Keep
-the latest usable archive for each active relay even if its configuration has not changed within the window.
-Expire older generations by upload time and preserve the retention policy across Politburo restarts.
+Archive uploads and digest deduplication are implemented. The planned Phase 4 retention defaults to 30 days and
+keeps the latest usable archive for each active relay. Archive download and pruning also belong to Phase 4.
 
 Device HTTPS credentials permit upload for their own relay. Archive download and retirement are despot operations
 on the private UI. Restore stays on the relay's local admin UI, including replacement-hardware restore. Keep a
