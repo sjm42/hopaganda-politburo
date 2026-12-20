@@ -29,6 +29,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/002_managed.sql"),
     include_str!("../migrations/003_delivery.sql"),
     include_str!("../migrations/004_backups.sql"),
+    include_str!("../migrations/005_display_lifecycle.sql"),
 ];
 const DAY_MS: i64 = 86_400_000;
 pub const DEFAULT_BACKUP_RETENTION_DAYS: u32 = 30;

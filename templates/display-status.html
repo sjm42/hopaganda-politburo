@@ -14,6 +14,12 @@
         <dd>{% if sign.report and sign.report.observed_ms is defined %}
           <time data-utc-ms="{{ sign.report.observed_ms }}">{{ sign.report.observed_ms }} UTC ms</time>
           {% else %}Unknown{% endif %}</dd>
+        <dt>Check-in deadline</dt><dd>
+          {% if sign.deadline_ms is number %}
+            <time data-utc-ms="{{ sign.deadline_ms }}">{{ sign.deadline_ms }} UTC ms</time>
+            {% if sign.missing %}<span class="badge danger">Missing</span>{% endif %}
+          {% else %}Unknown{% endif %}
+        </dd>
         <dt>Power</dt><dd>{% if sign.report %}{{ sign.report.power | default(value="Unknown") }}{% else %}Unknown{% endif %}</dd>
         <dt>Battery</dt><dd>
           {% if sign.report and sign.report.battery_mv is defined %}{{ sign.report.battery_mv }} mV

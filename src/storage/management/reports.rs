@@ -1,3 +1,4 @@
+use super::cadence::{Cadence, confirm_cadence};
 use super::policy::PendingPairing;
 use super::*;
 use crate::files::Firmware;
@@ -38,6 +39,8 @@ pub struct DisplayRow {
     stored_current: Option<&'static str>,
     applied_current: Option<&'static str>,
     package_version: Option<String>,
+    deadline_ms: Option<u64>,
+    missing: bool,
     firmware_match: Option<&'static str>,
 }
 
@@ -103,6 +106,7 @@ pub fn approved_display_status(
     observations: &[Value],
     current: Option<u64>,
     assigned_package: Option<&Firmware>,
+    now_ms: u64,
 ) -> Result<Vec<DisplayRow>> {
     pairings
         .iter()
@@ -113,6 +117,14 @@ pub fn approved_display_status(
             let report: Option<DisplayStatus> = observation
                 .map(|row| serde_json::from_value(row["payload"].clone()))
                 .transpose()?;
+            let cadence: Option<Cadence> = observation
+                .and_then(|row| row["cadence"].as_str())
+                .map(serde_json::from_str)
+                .transpose()?;
+            let deadline_ms = cadence
+                .as_ref()
+                .zip(report.as_ref())
+                .and_then(|(cadence, report)| cadence.deadline_ms(report));
             let applied = observation.and_then(|row| row["applied"].as_u64());
             let firmware_match = assigned_package.zip(report.as_ref()).map(|(file, report)| {
                 if file.model != report.model {
@@ -140,6 +152,8 @@ pub fn approved_display_status(
                 applied_revision: applied,
                 package_version: assigned_package.map(|file| file.version.clone()),
                 firmware_match,
+                deadline_ms,
+                missing: deadline_ms.is_some_and(|deadline| now_ms > deadline),
                 report,
             })
         })
@@ -192,6 +206,7 @@ impl Database {
                     &observations,
                     delivery.current_content,
                     rollout[1].file.as_ref(),
+                    now,
                 )?,
                 rollout,
                 delivery,
@@ -226,17 +241,20 @@ impl Database {
         }
         let id = relay.to_string();
         let tx = self.connection.unchecked_transaction().await?;
-        if let Some(display) = report.display
-            && first(
+        let display_name = if let Some(display) = report.display {
+            let Some(row) = first(
                 &tx,
-                "SELECT 1 FROM pairings WHERE relay_id=?1 AND display_id=?2 AND decision='approved'",
+                "SELECT name FROM pairings WHERE relay_id=?1 AND display_id=?2 AND decision='approved'",
                 params![id.clone(), display.to_string()],
             )
             .await?
-            .is_none()
-        {
-            return Ok(false);
-        }
+            else {
+                return Ok(false);
+            };
+            Some(row.get::<String>(0)?)
+        } else {
+            None
+        };
         for (stream, revision) in report.revisions {
             let Ok(revision) = i64::try_from(revision) else {
                 return Ok(false);
@@ -290,6 +308,10 @@ impl Database {
             }
             applied = applied.max(old.get(3)?);
         }
+        if let Some(name) = display_name {
+            let status: DisplayStatus = managed::decode(&payload)?;
+            confirm_cadence(&tx, &id, &name, &topic, &status).await?;
+        }
         tx.execute(
             "INSERT INTO managed_reports VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(relay_id,topic)
              DO UPDATE SET payload=excluded.payload,observed_ms=excluded.observed_ms,prior=excluded.prior,
@@ -305,8 +327,9 @@ impl Database {
         let mut rows = self
             .connection
             .query(
-                "SELECT topic, payload, observed_ms, prior, applied_revision FROM managed_reports
-             WHERE relay_id=?1 ORDER BY topic",
+                "SELECT r.topic, r.payload, r.observed_ms, r.prior, r.applied_revision, c.cadence
+                 FROM managed_reports r LEFT JOIN display_cadence c ON c.relay_id=r.relay_id AND c.topic=r.topic
+                 WHERE r.relay_id=?1 ORDER BY r.topic",
                 [relay.to_string()],
             )
             .await?;
@@ -321,7 +344,7 @@ impl Database {
             };
             records.push(serde_json::json!({
                 "topic": topic, "observed_ms": row.get::<Option<i64>>(2)?, "prior": row.get::<i64>(3)? != 0,
-                "applied": row.get::<Option<i64>>(4)?, "payload": payload,
+                "applied": row.get::<Option<i64>>(4)?, "payload": payload, "cadence": row.get::<Option<String>>(5)?,
             }));
         }
         Ok(records)

@@ -42,6 +42,7 @@ pub fn routes() -> Router<Operator> {
             get(relay_page).merge(post(settings).layer(DefaultBodyLimit::max(80 * 1024))),
         )
         .route("/manage/relays/{id}/displays/{display}", post(pairing))
+        .route("/manage/relays/{id}/displays/{display}/retire", post(retire_display))
         .route("/manage/relays/{id}/backups/{archive}/download", post(download_backup))
         .route("/manage/relays/{id}/revoke", post(revoke))
         .route("/manage/relays/{id}/unfence", post(unfence))
@@ -225,6 +226,7 @@ async fn render_relay(
         ("pending", "Pending"),
         ("approved", "Approved"),
         ("rejected", "Rejected"),
+        ("retired", "Retired"),
     ]
     .map(|(decision, label)| {
         let rows: Vec<_> = displays.iter().filter(|display| display.decision == decision).collect();
@@ -246,6 +248,7 @@ async fn render_relay(
             &status,
             delivery.current_content,
             rollout[1].file.as_ref(),
+            u64::try_from(crate::storage::now_ms()?)?,
         )?,
     );
     context.insert(
@@ -444,6 +447,19 @@ async fn pairing(
         .call(move |db| Box::pin(db.decide_pairing(id, display, approve, form.name)))
         .await?;
     Ok(relay_redirect(id).into_response())
+}
+
+async fn retire_display(
+    State(app): State<Operator>,
+    Path((relay, display)): Path<(DeviceId, DeviceId)>,
+    headers: HeaderMap,
+    Form(form): Form<Change>,
+) -> Result<Redirect> {
+    verify(&app, &headers, &form.csrf)?;
+    app.storage
+        .call(move |db| Box::pin(db.retire_display(relay, display)))
+        .await?;
+    Ok(relay_redirect(relay))
 }
 
 #[derive(Deserialize)]

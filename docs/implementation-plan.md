@@ -211,13 +211,13 @@ the relay and display firmware rollout catches up.
   token hash, firmware assignment) and display policy (power mode, battery and USB check-in, jitter, refresh, admin
   token hash), in the relay's settings revision; the approved display list has its own. Displays inherit
   the relay's WPA-Personal profiles; warn when that leaves them none.
-- Adoption from the reported fingerprint and empty local-field mask. Use the last confirmed interval for missing-sign
-  deadlines until a change is adopted. Test Auto power mode, jitter, stale reports and old local overrides.
+- Politburo uses fingerprint-confirmed adoption and the last confirmed interval for missing-sign deadlines.
+  Fleet and relay status show unknown until Politburo can prove the cadence.
 - Site-grouped status: missing signs, pending content and settings,
   connectivity, firmware versions against the assignment and package state, with observation times and unknowns
   shown as unknown.
   Verify with the simulated fleet.
-- Remove a sign with the existing BLE **Remove** and mark it retired in Politburo.
+- Remove a sign with the existing BLE **Remove**, then mark it retired in Politburo. Its observations stay in history.
 
 ## Phase 4 · Backups and operations
 

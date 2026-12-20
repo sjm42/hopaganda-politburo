@@ -1245,6 +1245,148 @@ async fn fleet_reports_presence_and_ages_status_using_the_configured_heartbeat()
 }
 
 #[tokio::test]
+async fn display_deadline_follows_confirmed_policy_until_adoption_and_retirement() {
+    use hopaganda_proto::settings::{DisplaySettings, Field, PowerMode, fingerprint};
+    use managed::{DisplaySettingsState, Fingerprint, PowerSource};
+
+    let temp = tempdir().unwrap();
+    let (store, _) = Storage::open(temp.path(), false).await.unwrap();
+    let broker = broker_access();
+    let api = Api::new(store.clone(), broker.clone()).router();
+    let credentials = enrolled(&store, &api, &broker, RELAY_A, 33).await;
+    application_policy(&store, 1).await;
+    store
+        .call(|db| Box::pin(db.decide_pairing(RELAY_A, DISPLAY, true, "workshop".into())))
+        .await
+        .unwrap();
+    publication(&store, "displays").await;
+
+    let set = async |usb, battery, jitter, mode| {
+        store
+            .call(move |db| {
+                Box::pin(async move {
+                    let mut policy = db.relay_policy(RELAY_A).await?;
+                    policy.display_defaults.checkin_usb_s = Some(usb);
+                    policy.display_defaults.checkin_battery_s = Some(battery);
+                    policy.display_defaults.checkin_jitter_s = Some(jitter);
+                    policy.display_defaults.power_mode = Some(mode);
+                    db.set_policy(RELAY_A, policy).await
+                })
+            })
+            .await
+            .unwrap();
+        let config: RelayConfig = managed::decode(&publication(&store, "config").await).unwrap();
+        Fingerprint(fingerprint(
+            &config
+                .display_record("workshop")
+                .or(&DisplaySettings::defaults())
+                .encode()
+                .unwrap(),
+        ))
+    };
+    let old = set(30, 200, 9, PowerMode::Auto).await;
+    let mut report: DisplayStatus = managed::decode(
+        br#"{"v":1,"relay":"001122334455","display":"021122334455",
+      "model":"E1002","firmware":"1.0.0","content":{},"settings":{}}"#,
+    )
+    .unwrap();
+    let status_path = format!("display/{DISPLAY}/status");
+    let send = async |report: &DisplayStatus, retained| {
+        mqtt::ingest(
+            &store,
+            &message(&status_path, managed::encode(report).unwrap(), retained),
+        )
+        .await
+        .unwrap()
+    };
+    let gui = operator(&store);
+    let (cookie, csrf) = session(&gui).await;
+    let headers = [
+        ("cookie", cookie.as_str()),
+        ("content-type", "application/x-www-form-urlencoded"),
+    ];
+    let relay_path = format!("/manage/relays/{RELAY_A}");
+    let read = async |path: &str| {
+        let response = request(&gui, "GET", path, &headers[..1], "").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        String::from_utf8(body(response).await).unwrap()
+    };
+
+    report.observed_ms = Some(1000);
+    report.power = Some(PowerSource::Charging);
+    report.settings = DisplaySettingsState {
+        offered: Some(old),
+        held: Some(old),
+        local: Field::CheckinUsbS.bit(),
+        managed: true,
+    };
+    assert!(send(&report, false).await);
+    let unknown = read(&relay_path).await;
+    assert!(
+        unknown
+            .split_once("<dt>Check-in deadline</dt><dd>")
+            .unwrap()
+            .1
+            .trim_start()
+            .starts_with("Unknown")
+    );
+    report.observed_ms = Some(2000);
+    report.settings.local = 0;
+    assert!(send(&report, false).await);
+    assert!(read("/fleet").await.contains("data-utc-ms=\"41000\""));
+    report.observed_ms = Some(3000);
+    report.power = Some(PowerSource::Battery);
+    assert!(send(&report, false).await);
+    assert!(read(&relay_path).await.contains("data-utc-ms=\"212000\""));
+
+    let new = set(15, 60, 2, PowerMode::Usb).await;
+    report.observed_ms = Some(4000);
+    report.settings.offered = Some(new);
+    report.settings.local = Field::PowerMode.bit();
+    assert!(send(&report, false).await);
+    assert!(read(&relay_path).await.contains("data-utc-ms=\"213000\""));
+    report.settings.held = Some(new);
+    report.settings.local = 0;
+    report.observed_ms = Some(3500);
+    assert!(!send(&report, true).await);
+    assert!(read(&relay_path).await.contains("data-utc-ms=\"213000\""));
+    report.observed_ms = Some(5000);
+    assert!(send(&report, false).await);
+    assert!(!send(&report, true).await);
+    assert!(read(&relay_path).await.contains("data-utc-ms=\"22000\""));
+
+    let retirement = format!("{relay_path}/displays/{DISPLAY}/retire");
+    let form = format!("csrf={csrf}");
+    assert_eq!(
+        request(&gui, "POST", &retirement, &headers, form.clone())
+            .await
+            .status(),
+        StatusCode::SEE_OTHER
+    );
+    let list: RelayDisplays = managed::decode(&publication(&store, "displays").await).unwrap();
+    assert!(list.displays.is_empty());
+    assert_eq!(
+        request(&gui, "POST", &retirement, &headers, form).await.status(),
+        StatusCode::SEE_OTHER
+    );
+    assert!(super::next(&store).await.is_none());
+    let pending = PairingRequest {
+        display: DISPLAY,
+        model: "E1002".into(),
+        firmware: "1.0.0".into(),
+        build: None,
+        name: "workshop".into(),
+    };
+    let response: PairingReply =
+        value(device_json(&api, "displays/pending", Some(&credentials.device_token), &pending).await).await;
+    assert_eq!(response.state, Decision::Rejected);
+    assert!(!read("/fleet").await.contains("data-utc-ms=\"22000\""));
+    let detail = read(&relay_path).await;
+    assert!(detail.contains(">Retired</h3>") && detail.contains(&status_path));
+    assert!(!detail.contains(">Missing</span>"));
+}
+
+#[tokio::test]
 async fn display_status_preserves_application_and_checks_identity_and_revision() {
     let temp = tempdir().unwrap();
     let (store, _) = Storage::open(temp.path(), false).await.unwrap();

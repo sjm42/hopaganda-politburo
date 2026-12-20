@@ -22,6 +22,7 @@ struct Durable {
     displays: Vec<u8>,
     bonds: BTreeMap<String, Vec<u8>>,
     identity: Option<DeviceId>,
+    uploaded_backup: Option<[u8; 32]>,
 }
 
 #[derive(Clone, Default)]
@@ -64,6 +65,18 @@ impl Store for Memory {
 
     fn adopt_identity(&mut self, id: DeviceId) -> hopaganda_relay::Result<()> {
         self.0.lock().map_err(|_| hopaganda_relay::Error::Storage)?.identity = Some(id);
+        Ok(())
+    }
+
+    fn uploaded_backup(&self) -> Option<[u8; 32]> {
+        self.0.lock().ok()?.uploaded_backup
+    }
+
+    fn set_uploaded_backup(&mut self, digest: [u8; 32]) -> hopaganda_relay::Result<()> {
+        self.0
+            .lock()
+            .map_err(|_| hopaganda_relay::Error::Storage)?
+            .uploaded_backup = Some(digest);
         Ok(())
     }
 }

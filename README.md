@@ -16,6 +16,8 @@ settings or display-list refusals reported by the relay.
 Open **Fleet** for relay presence, firmware, stream delivery and pairing counts. Status older than three heartbeat
 intervals marks a relay missing.
 Expand approved displays in **Fleet**, or open a relay, to see check-in, power, settings adoption and content evidence.
+Check-in deadlines use the last confirmed settings and maximum jitter. After removing a sign over BLE, retire it on
+the relay page to stop counting it as missing.
 Firmware rollout shows the assigned and reported digests and flags invalid packages or relay rollback.
 The relay page lists and downloads private backup archives. Retention defaults to 30 days and keeps the latest
 archive for each active relay. Restore stays on the relay's local admin UI. [Backup operation](docs/service.md#relay-backup-archive)

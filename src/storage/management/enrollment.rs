@@ -412,7 +412,7 @@ impl Database {
         .await?;
         for entry in &approval.imported_displays {
             tx.execute(
-                "INSERT INTO pairings VALUES (?1, ?2, ?3, ?4, NULL, ?5, 'pending')
+                "INSERT INTO pairings (relay_id,display_id,model,firmware,build,name,decision) VALUES (?1, ?2, ?3, ?4, NULL, ?5, 'pending')
                  ON CONFLICT(relay_id,display_id) DO NOTHING",
                 params![
                     relay.clone(),

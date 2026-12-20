@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Mark approved displays retired after BLE removal, preserving their observations and auditing the action.
+- Flag overdue display check-ins using the last fingerprint-confirmed cadence and its maximum jitter.
+
 - Accept dotted and underscored relay hostnames and display names, with a firmware compatibility warning.
 - Check relay Wi-Fi, POSIX time zones and completed BLE display settings before publication.
 - Compare firmware assignments and reported digests on Fleet and relay pages, and show display version matches.

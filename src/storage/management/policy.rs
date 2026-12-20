@@ -189,7 +189,7 @@ impl Database {
             }
         }
         tx.execute(
-            "INSERT INTO pairings VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending')
+            "INSERT INTO pairings (relay_id,display_id,model,firmware,build,name,decision) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending')
              ON CONFLICT(relay_id,display_id) DO UPDATE SET model=excluded.model, firmware=excluded.firmware,
                build=excluded.build, name=excluded.name",
             params![relay, key, request.model, request.firmware, request.build, request.name],
@@ -266,16 +266,47 @@ impl Database {
         Ok(())
     }
 
+    pub async fn retire_display(&self, relay: DeviceId, display: DeviceId) -> Result<()> {
+        let tx = self.connection.unchecked_transaction().await?;
+        let key = relay.to_string();
+        let display = display.to_string();
+        let current = required(
+            &tx,
+            "SELECT decision,retired_ms FROM pairings WHERE relay_id=?1 AND display_id=?2",
+            params![key.clone(), display.clone()],
+        )
+        .await?;
+        if current.get::<Option<i64>>(1)?.is_some() {
+            return Ok(());
+        }
+        if current.get::<String>(0)? != "approved" {
+            return Err(Error::Invalid("only approved displays can be retired"));
+        }
+        let now = now_ms()?;
+        tx.execute(
+            "UPDATE pairings SET decision='rejected',retired_ms=?3 WHERE relay_id=?1 AND display_id=?2",
+            params![key.clone(), display.clone(), now],
+        )
+        .await?;
+        publish_displays(&tx, relay, now).await?;
+        audit(&tx, "despot", "display-retired", &format!("{key}/{display}"), None, now).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn decide_pairing(&self, id: DeviceId, display: DeviceId, approve: bool, name: String) -> Result<()> {
         let tx = self.connection.unchecked_transaction().await?;
         let relay = id.to_string();
         let display = display.to_string();
         let current = required(
             &tx,
-            "SELECT decision, name FROM pairings WHERE relay_id=?1 AND display_id=?2",
+            "SELECT decision, name, retired_ms FROM pairings WHERE relay_id=?1 AND display_id=?2",
             params![relay.clone(), display.clone()],
         )
         .await?;
+        if current.get::<Option<i64>>(2)?.is_some() {
+            return Err(Error::Invalid("display is retired"));
+        }
         let was_approved = current.get::<String>(0)? == "approved";
         let decision = if approve { "approved" } else { "rejected" };
         if decision == current.get::<String>(0)? && (!approve || name == current.get::<String>(1)?) {
@@ -324,7 +355,9 @@ async fn policy(conn: &Connection, id: DeviceId) -> Result<Policy> {
 async fn pairings(conn: &Connection, id: DeviceId) -> Result<Vec<PendingPairing>> {
     let mut rows = conn
         .query(
-            "SELECT display_id, model, firmware, name, decision FROM pairings WHERE relay_id=?1 ORDER BY display_id",
+            "SELECT display_id, model, firmware, name,
+                CASE WHEN retired_ms IS NULL THEN decision ELSE 'retired' END
+                FROM pairings WHERE relay_id=?1 ORDER BY display_id",
             [id.to_string()],
         )
         .await?;
