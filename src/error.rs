@@ -4,6 +4,8 @@ use std::num::TryFromIntError;
 pub enum Error {
     #[error("{0}")]
     Invalid(&'static str),
+    #[error("{message}")]
+    PolicyField { field: &'static str, message: &'static str },
     #[error("resource not found")]
     NotFound,
     #[error("the database already has a despot password")]

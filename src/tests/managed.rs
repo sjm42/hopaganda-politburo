@@ -411,6 +411,112 @@ async fn publication(store: &Storage, stream: &str) -> Vec<u8> {
 }
 
 #[tokio::test]
+async fn policy_form_rejects_invalid_fields_and_publishes_only_valid_records() {
+    let temp = tempdir().unwrap();
+    let (store, _) = Storage::open(temp.path(), false).await.unwrap();
+    let broker = broker_access();
+    let api = Api::new(store.clone(), broker.clone()).router();
+    enrolled(&store, &api, &broker, RELAY_A, 28).await;
+    let (initial, _) = application_policy(&store, 1).await;
+    initial.validate().unwrap();
+    let name = "w".repeat(hopaganda_proto::settings::MAX_HOSTNAME_BYTES);
+    let approved_name = name.clone();
+    store
+        .call(move |db| Box::pin(db.decide_pairing(RELAY_A, DISPLAY, true, approved_name)))
+        .await
+        .unwrap();
+    managed::decode::<RelayDisplays>(&publication(&store, "displays").await)
+        .unwrap()
+        .validate()
+        .unwrap();
+
+    let gui = operator(&store);
+    let (cookie, csrf) = session(&gui).await;
+    let path = format!("/manage/relays/{RELAY_A}");
+    let wifi = serde_json::to_string(&initial.relay_settings.wifi).unwrap();
+    let defaults = serde_json::to_string(&initial.display_defaults).unwrap();
+    let base = [
+        ("csrf", csrf.as_str()),
+        ("time_zone", "UTC0"),
+        ("hostname", "fictional-relay"),
+        ("ntp", "ntp.example.test"),
+        ("oled_timeout_s", "86400"),
+        ("heartbeat_s", "10"),
+        ("telemetry_s", "60"),
+        ("wifi", wifi.as_str()),
+        ("display_defaults", defaults.as_str()),
+        ("admin_token", ""),
+        ("display_admin_token", ""),
+        ("relay_firmware", ""),
+        ("display_firmware", ""),
+    ];
+    let submitted = |field, bad| form_body(&base.map(|(key, value)| (key, if key == field { bad } else { value })));
+    let headers = [
+        ("cookie", cookie.as_str()),
+        ("content-type", "application/x-www-form-urlencoded"),
+    ];
+    let page = request(&gui, "POST", &path, &headers, submitted("heartbeat_s", "9")).await;
+    assert_eq!(page.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let html = String::from_utf8(body(page).await).unwrap();
+    assert!(html.contains("Heartbeat must be between 10 and 3600 seconds."));
+    assert!(html.contains(r##"href="#policy-heartbeat_s""##));
+    assert!(!html.contains("fictional-test-wifi-password"));
+
+    let huge_ca = "-----BEGIN CERTIFICATE-----\n".to_string() + &"x".repeat(7800);
+    let large_wifi = serde_json::to_string(&[1, 2, 3].map(|n| WifiProfile {
+        ssid: format!("Fictional Enterprise {n}"),
+        password: "fixture-password".into(),
+        username: "test-user".into(),
+        server_domain: "radius.example.test".into(),
+        ca: huge_ca.clone(),
+        ..WifiProfile::default()
+    }))
+    .unwrap();
+    let json_headers = [headers[0], headers[1], ("accept", "application/json")];
+    for (field, bad) in [
+        ("heartbeat_s", "3601"),
+        ("telemetry_s", "59"),
+        ("telemetry_s", "86401"),
+        ("oled_timeout_s", "86401"),
+        ("oled_timeout_s", "-1"),
+        ("time_zone", "Invalid zone"),
+        ("hostname", "bad host"),
+        ("ntp", "bad host"),
+        ("wifi", "[]"),
+        ("wifi", "{"),
+        ("wifi", large_wifi.as_str()),
+        ("display_defaults", r#"{"hostname":"forced"}"#),
+    ] {
+        let response = request(&gui, "POST", &path, &json_headers, submitted(field, bad)).await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{field}");
+        let issue: serde_json::Value = serde_json::from_slice(&body(response).await).unwrap();
+        assert_eq!(issue["field"], field);
+        assert!(super::next(&store).await.is_none());
+    }
+    let previous = store.call(|db| Box::pin(db.relay_policy(RELAY_A))).await.unwrap();
+    assert_eq!(previous.relay_settings, initial.relay_settings);
+    assert_eq!(previous.display_defaults, initial.display_defaults);
+
+    let full_personal = serde_json::to_string(&[1, 2, 3].map(|n| WifiProfile {
+        ssid: format!("{n}{}", "s".repeat(31)),
+        password: "p".repeat(63),
+        ..WifiProfile::default()
+    }))
+    .unwrap();
+    let response = request(&gui, "POST", &path, &headers, submitted("wifi", &full_personal)).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let record = publication(&store, "config").await;
+    let record: RelayConfig = serde_json::from_slice(&record).unwrap();
+    record.validate().unwrap();
+    assert_eq!(record.relay_settings.heartbeat_s, 10);
+    assert_eq!(record.relay_settings.telemetry_s, 60);
+    assert_eq!(record.relay_settings.oled_timeout_s, 86400);
+    assert_eq!(record.display_record(&name).profiles.as_ref().unwrap().len(), 3);
+    assert!(record.display_record(&name).encode().unwrap().len() <= hopaganda_proto::settings::MAX_SETTINGS_BYTES);
+    assert!(super::next(&store).await.is_none());
+}
+
+#[tokio::test]
 async fn pairings_publish_independently_and_fenced_relay_stops() {
     let temp = tempdir().unwrap();
     let (store, _) = Storage::open(temp.path(), false).await.unwrap();

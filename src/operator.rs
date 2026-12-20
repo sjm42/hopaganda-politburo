@@ -1,8 +1,8 @@
 use axum::{
     Form, Router,
     extract::{DefaultBodyLimit, Multipart, Path, State},
-    http::HeaderMap,
-    response::{Html, Redirect},
+    http::{HeaderMap, StatusCode},
+    response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
 };
 use hopaganda_proto::{
@@ -19,7 +19,7 @@ use crate::{
     error::{Error, Result},
     files::{self, Firmware},
     http::Operator,
-    storage::{ImportChoices, MqttIdentity, Policy},
+    storage::{ImportChoices, MqttIdentity, Policy, field_error},
 };
 
 mod author;
@@ -149,6 +149,15 @@ async fn enrollment(
 
 async fn relay_page(State(app): State<Operator>, Path(id): Path<DeviceId>, headers: HeaderMap) -> Result<Html<String>> {
     let checked = session(&app, &headers)?;
+    render_relay(&app, id, &checked, None).await
+}
+
+async fn render_relay(
+    app: &Operator,
+    id: DeviceId,
+    checked: &Session,
+    issue: Option<(&str, &str)>,
+) -> Result<Html<String>> {
     let (mut policy, displays, files, mut status, delivery, entries, default_content) = app
         .storage
         .call(move |db| {
@@ -168,7 +177,13 @@ async fn relay_page(State(app): State<Operator>, Path(id): Path<DeviceId>, heade
         })
         .await?;
     let no_personal = hopaganda_proto::managed::display_profiles(&policy.relay_settings.wifi).is_empty();
-    let mut context = view(&checked);
+    let mut context = view(checked);
+    if let Some((field, message)) = issue {
+        context.insert(
+            "policy_error",
+            &serde_json::json!({ "field": field, "message": message }),
+        );
+    }
     let settings = &mut policy.relay_settings;
     for profile in &mut settings.wifi {
         profile.password.clear();
@@ -229,9 +244,9 @@ struct Settings {
     time_zone: String,
     hostname: String,
     ntp: String,
-    oled_timeout_s: u32,
-    heartbeat_s: u32,
-    telemetry_s: u32,
+    oled_timeout_s: String,
+    heartbeat_s: String,
+    telemetry_s: String,
     wifi: String,
     display_defaults: String,
     admin_token: String,
@@ -247,14 +262,50 @@ async fn settings(
     Path(id): Path<DeviceId>,
     headers: HeaderMap,
     Form(form): Form<Settings>,
-) -> Result<Redirect> {
-    verify(&app, &headers, &form.csrf)?;
+) -> Result<Response> {
+    let checked = session(&app, &headers)?;
+    auth::verify_csrf(&checked.csrf, &form.csrf)?;
+    match save_policy(&app, id, form).await {
+        Ok(()) => Ok(relay_redirect(id).into_response()),
+        Err(Error::PolicyField { field, message }) => {
+            if headers
+                .get(axum::http::header::ACCEPT)
+                .is_some_and(|value| value == "application/json")
+            {
+                return Ok((
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    axum::Json(serde_json::json!({
+                        "field": field, "error": message
+                    })),
+                )
+                    .into_response());
+            }
+            let page = render_relay(&app, id, &checked, Some((field, message))).await?;
+            Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+async fn save_policy(app: &Operator, id: DeviceId, form: Settings) -> Result<()> {
+    let seconds = |value: &str, field| {
+        value
+            .parse::<u32>()
+            .map_err(|_| field_error(field, "Enter a whole number of seconds in the displayed range."))
+    };
+    let oled_timeout_s = seconds(&form.oled_timeout_s, "oled_timeout_s")?;
+    let heartbeat_s = seconds(&form.heartbeat_s, "heartbeat_s")?;
+    let telemetry_s = seconds(&form.telemetry_s, "telemetry_s")?;
     let mut wifi: Vec<WifiProfile> =
-        serde_json::from_str(&form.wifi).map_err(|_| Error::Invalid("invalid Wi-Fi profiles JSON"))?;
-    let mut defaults: DisplaySettings =
-        serde_json::from_str(&form.display_defaults).map_err(|_| Error::Invalid("invalid display defaults JSON"))?;
-    let admin = hash_token(form.admin_token).await?;
-    let display_admin = hash_token(form.display_admin_token).await?;
+        serde_json::from_str(&form.wifi).map_err(|_| field_error("wifi", "Enter Wi-Fi profiles as a JSON list."))?;
+    let mut defaults: DisplaySettings = serde_json::from_str(&form.display_defaults).map_err(|_| {
+        field_error(
+            "display_defaults",
+            "Enter a JSON object with supported display settings.",
+        )
+    })?;
+    let admin = hash_token(form.admin_token, "admin_token").await?;
+    let display_admin = hash_token(form.display_admin_token, "display_admin_token").await?;
     app.storage
         .call(move |db| {
             Box::pin(async move {
@@ -271,25 +322,27 @@ async fn settings(
                     }
                 }
                 let stored = db.firmware_rows().await?;
-                let package = |digest: &str, kind: &str| {
+                let package = |digest: &str, kind: &str, field| {
                     if digest.is_empty() {
                         return Ok(None);
                     }
                     let firmware = stored
                         .iter()
                         .find(|file| file.digest == digest && file.kind == kind)
-                        .ok_or(Error::NotFound)?;
-                    files::package(digest, firmware.size).map(Some)
+                        .ok_or_else(|| field_error(field, "Choose an uploaded firmware file of the correct type."))?;
+                    files::package(digest, firmware.size)
+                        .map(Some)
+                        .map_err(|_| field_error(field, "The selected firmware file is outside the package limits."))
                 };
                 relay.time_zone = form.time_zone;
                 relay.hostname = form.hostname;
                 relay.ntp = form.ntp;
-                relay.oled_timeout_s = form.oled_timeout_s;
-                relay.heartbeat_s = form.heartbeat_s;
-                relay.telemetry_s = form.telemetry_s;
+                relay.oled_timeout_s = oled_timeout_s;
+                relay.heartbeat_s = heartbeat_s;
+                relay.telemetry_s = telemetry_s;
                 relay.wifi = wifi;
-                relay.relay_firmware = package(&form.relay_firmware, "relay")?;
-                relay.display_firmware = package(&form.display_firmware, "display")?;
+                relay.relay_firmware = package(&form.relay_firmware, "relay", "relay_firmware")?;
+                relay.display_firmware = package(&form.display_firmware, "display", "display_firmware")?;
                 relay.admin_token = admin.or_else(|| relay.admin_token.take().filter(|_| form.clear_admin.is_none()));
                 defaults.admin_token = display_admin.or_else(|| {
                     policy
@@ -302,16 +355,18 @@ async fn settings(
                 db.set_policy(id, policy).await
             })
         })
-        .await?;
-    Ok(relay_redirect(id))
+        .await
 }
 
-async fn hash_token(text: String) -> Result<Option<TokenHash>> {
+async fn hash_token(text: String, field: &'static str) -> Result<Option<TokenHash>> {
     if text.is_empty() {
         return Ok(None);
     }
     if !hopaganda_proto::settings::valid_token(&text) {
-        return Err(Error::Invalid("invalid admin token"));
+        return Err(field_error(
+            field,
+            "Enter an admin token that meets the device token rules.",
+        ));
     }
     let mut salt = [0; 16];
     getrandom::fill(&mut salt).map_err(Error::Random)?;

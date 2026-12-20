@@ -242,3 +242,46 @@ for (const time of document.querySelectorAll("time[data-utc-ms]")) {
     time.textContent = date.toISOString().replace("T", " ").replace("Z", " UTC");
   }
 }
+
+const policyForm = document.querySelector("[data-policy-form]");
+if (policyForm) {
+  const notice = policyForm.querySelector("#policy-error");
+  const message = notice.querySelector("[data-policy-error]");
+  const link = notice.querySelector("[data-policy-field-link]");
+  const submit = policyForm.querySelector("button[type=submit]");
+  policyForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const previous = policyForm.querySelector('[aria-errormessage="policy-error"]');
+    previous?.removeAttribute("aria-invalid");
+    previous?.removeAttribute("aria-errormessage");
+    notice.hidden = true;
+    link.hidden = true;
+    submit.disabled = true;
+    try {
+      const response = await fetch(policyForm.action, {
+        method: "POST",
+        headers: {Accept: "application/json"},
+        body: new URLSearchParams(new FormData(policyForm)),
+      });
+      if (response.ok && response.redirected) {
+        location.assign(response.url);
+        return;
+      }
+      const issue = await response.json().catch(() => null);
+      const invalid = policyForm.elements.namedItem(issue?.field ?? "");
+      if (invalid instanceof HTMLElement) {
+        invalid.setAttribute("aria-invalid", "true");
+        invalid.setAttribute("aria-errormessage", notice.id);
+        link.href = "#" + invalid.id;
+        link.hidden = false;
+      }
+      message.textContent = issue?.error ?? "The save failed. Reload the page and check the saved policy.";
+    } catch {
+      message.textContent = "The save failed. Reload the page and check the saved policy.";
+    } finally {
+      submit.disabled = false;
+    }
+    notice.hidden = false;
+    notice.scrollIntoView({block: "nearest"});
+  });
+}

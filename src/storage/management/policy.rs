@@ -1,4 +1,5 @@
 use super::*;
+use hopaganda_proto::managed::Validate;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -8,6 +9,76 @@ pub struct Policy {
 }
 
 impl Policy {
+    fn validate_fields(&self) -> Result<()> {
+        let relay = &self.relay_settings;
+        if !managed::HEARTBEAT_S.contains(&relay.heartbeat_s) {
+            return Err(field_error(
+                "heartbeat_s",
+                "Heartbeat must be between 10 and 3600 seconds.",
+            ));
+        }
+        if !managed::TELEMETRY_S.contains(&relay.telemetry_s) {
+            return Err(field_error(
+                "telemetry_s",
+                "Telemetry must be between 60 and 86400 seconds.",
+            ));
+        }
+        if relay.oled_timeout_s > managed::MAX_OLED_TIMEOUT_S {
+            return Err(field_error(
+                "oled_timeout_s",
+                "OLED timeout must be between 0 and 86400 seconds.",
+            ));
+        }
+        if !hopaganda_proto::settings::valid_hostname(&relay.hostname) {
+            return Err(field_error(
+                "hostname",
+                "Use a valid relay hostname or leave it empty for the default.",
+            ));
+        }
+        // Import uses the same protocol validators for these fields as RelaySettings.
+        Import {
+            time_zone: relay.time_zone.clone(),
+            ..Import::default()
+        }
+        .validate()
+        .map_err(|_| {
+            field_error(
+                "time_zone",
+                "Use a POSIX time zone of up to 64 visible ASCII characters, or leave it empty for UTC.",
+            )
+        })?;
+        Import {
+            ntp: relay.ntp.clone(),
+            ..Import::default()
+        }
+        .validate()
+        .map_err(|_| {
+            field_error(
+                "ntp",
+                "Use an NTP hostname or IP address, or leave it empty for the relay default.",
+            )
+        })?;
+        if relay.wifi.is_empty() {
+            return Err(field_error("wifi", "Add at least one Wi-Fi profile."));
+        }
+        Import { wifi: relay.wifi.clone(), ..Import::default() }.validate().map_err(|_| {
+            field_error("wifi", "Use up to three valid Wi-Fi profiles with distinct SSIDs. Check their network names, credentials and addresses.")
+        })?;
+        let defaults = &self.display_defaults;
+        if defaults.profiles.is_some() || defaults.hostname.is_some() {
+            return Err(field_error(
+                "display_defaults",
+                "Omit profiles and hostname. Displays inherit Wi-Fi and use their approved name.",
+            ));
+        }
+        defaults.validate().map_err(|_| {
+            field_error(
+                "display_defaults",
+                "One or more display defaults are outside the protocol limits.",
+            )
+        })
+    }
+
     pub(super) fn imported(import: &mut Import, choices: ImportChoices) -> Self {
         let (time_zone, hostname, ntp) = if choices.relay_settings {
             (
@@ -45,6 +116,24 @@ impl Policy {
             relay_settings,
             display_defaults,
         }
+    }
+}
+
+pub fn field_error(field: &'static str, message: &'static str) -> Error {
+    Error::PolicyField { field, message }
+}
+
+fn policy_record_error(error: Error) -> Error {
+    match error {
+        Error::Protocol(hopaganda_proto::Error::TooLarge) => field_error(
+            "wifi",
+            "Reduce the combined Wi-Fi profiles and display defaults. The config must fit MQTT and the inherited display record must fit BLE.",
+        ),
+        Error::Protocol(hopaganda_proto::Error::InvalidSetting) => field_error(
+            "display_defaults",
+            "The Wi-Fi profiles and display defaults must produce valid inherited display settings.",
+        ),
+        _ => error,
     }
 }
 
@@ -139,19 +228,20 @@ impl Database {
     }
 
     pub async fn set_policy(&self, id: DeviceId, proposed: Policy) -> Result<()> {
+        proposed.validate_fields()?;
         let key = id.to_string();
         let tx = self.connection.unchecked_transaction().await?;
         let old = policy(&tx, id).await?;
         check_package(&tx, proposed.relay_settings.display_firmware, "display").await?;
         check_package(&tx, proposed.relay_settings.relay_firmware, "relay").await?;
-        if old.relay_settings == proposed.relay_settings
-            && old.display_defaults == proposed.display_defaults
-            && !proposed.relay_settings.wifi.is_empty()
-        {
+        if old.relay_settings == proposed.relay_settings && old.display_defaults == proposed.display_defaults {
+            config(id, &proposed, 1, 1, std::iter::empty()).map_err(policy_record_error)?;
             return Ok(());
         }
         let at = now_ms()?;
-        publish_config(&tx, id, &proposed, at).await?;
+        publish_config(&tx, id, &proposed, at)
+            .await
+            .map_err(policy_record_error)?;
         tx.execute(
             "UPDATE managed_relays SET settings=?2, display_defaults=?3 WHERE relay_id=?1",
             params![
