@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.1 (2026-12-21)
 
 - Save content behind a compressing proxy. nginx with gzip weakens the ETag, and the editor now sends it back
   strong, so saves no longer fail with "Someone saved a newer version".
