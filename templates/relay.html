@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relay {{ id }} · Hopaganda Politburo</title></head>
+<body><main>
+<p><a href="/manage">Relay management</a></p>
+<h1>Relay {{ id }}</h1>
+{% if no_personal %}<p><strong>Displays have no WPA-Personal profile for maintenance Wi-Fi.</strong></p>{% endif %}
+<h2>Settings and firmware</h2>
+<form method="post" action="/manage/relays/{{ id }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p><label>Time zone <input name="time_zone" value="{{ settings.time_zone }}"></label></p>
+  <p><label>Hostname <input name="hostname" value="{{ settings.hostname }}"></label></p>
+  <p><label>NTP server <input name="ntp" value="{{ settings.ntp }}"></label></p>
+  <p><label>OLED timeout (seconds)
+    <input type="number" name="oled_timeout_s" min="0" max="86400" value="{{ settings.oled_timeout_s }}"></label></p>
+  <p><label>Heartbeat (seconds)
+    <input type="number" name="heartbeat_s" min="10" max="3600" value="{{ settings.heartbeat_s }}"></label></p>
+  <p><label>Telemetry (seconds)
+    <input type="number" name="telemetry_s" min="60" max="86400" value="{{ settings.telemetry_s }}"></label></p>
+  <p><label>Wi-Fi profiles (JSON)<br><textarea name="wifi" rows="8" cols="72">{{ wifi }}</textarea></label><br>
+     Leave a password empty to keep it for the same SSID and username.</p>
+  <p><label>Display defaults (JSON)<br>
+     <textarea name="display_defaults" rows="8" cols="72">{{ defaults }}</textarea></label></p>
+  <p><label>Replace relay admin token <input type="password" name="admin_token" autocomplete="new-password"></label>
+     <label><input type="checkbox" name="clear_admin" value="1"> Clear relay admin token</label></p>
+  <p><label>Replace display admin token
+    <input type="password" name="display_admin_token" autocomplete="new-password"></label>
+    <label><input type="checkbox" name="clear_display_admin" value="1"> Clear display admin token</label></p>
+  <p><label>Relay image <select name="relay_firmware"><option value="">Keep running image</option>
+    {% for file in files %}{% if file[1] == "relay" %}
+    <option value="{{ file[0] }}"
+      {% if settings.relay_firmware and settings.relay_firmware.sha256 == file[0] %}selected{% endif %}>
+      {{ file[4] }} · {{ file[0] }}</option>{% endif %}{% endfor %}
+    </select></label></p>
+  <p><label>Display package <select name="display_firmware"><option value="">Offer no package</option>
+    {% for file in files %}{% if file[1] == "display" %}
+    <option value="{{ file[0] }}"
+      {% if settings.display_firmware and settings.display_firmware.sha256 == file[0] %}selected{% endif %}>
+      {{ file[3] }} · {{ file[4] }} · {{ file[0] }}</option>{% endif %}{% endfor %}
+    </select></label></p>
+  <button>Save relay policy</button>
+</form>
+<h2>Display pairings</h2>
+{% for display in displays %}
+<form method="post" action="/manage/relays/{{ id }}/displays/{{ display.display }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p>{{ display.display }} · {{ display.model }} · {{ display.firmware }} · {{ display.decision }}
+    <label>Name <input name="name" value="{{ display.name }}"></label>
+    <button name="decision" value="approve">{% if display.decision == "approved" %}Save name{% else %}Approve{% endif %}</button>
+    <button name="decision" value="reject">Reject</button></p>
+</form>
+{% endfor %}
+<h2>Observations</h2>
+{% for row in status %}
+<p>{{ row.topic }} · {% if row.observed_ms %}{{ row.observed_ms }} UTC milliseconds{% else %}time unknown{% endif %}
+   {% if row.prior %}· retained evidence{% endif %}{% if row.applied %}· last applied {{ row.applied }}{% endif %}</p>
+<pre>{{ row.payload_text }}</pre>
+{% endfor %}
+<h2>Recover publication</h2>
+<form method="post" action="/manage/relays/{{ id }}/unfence">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Confirm relay ID <input name="confirm" required></label><button>Clear fence</button>
+</form>
+<h2>Revoke access</h2>
+<form method="post" action="/manage/relays/{{ id }}/revoke">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Confirm relay ID <input name="confirm" required></label>
+  <label>Reason <input name="reason" maxlength="256" required></label>
+  <button>Revoke relay</button>
+</form>
+</main></body></html>

@@ -1,8 +1,12 @@
 mod auth;
+mod broker;
 mod content;
+mod device;
 mod error;
+mod files;
 mod http;
 mod mqtt;
+mod operator;
 mod storage;
 mod tls;
 
@@ -56,6 +60,7 @@ struct Config {
     operator: tls::Listener,
     device: tls::Listener,
     mqtt: mqtt::Broker,
+    broker_control: broker::Control,
 }
 
 #[tokio::main]
@@ -116,6 +121,10 @@ async fn serve(config: Config) -> Result<()> {
         "operator and device HTTPS require different nonzero ports"
     );
     let broker = config.mqtt.options()?;
+    let central = config.mqtt.central_account()?;
+    let broker_access = config.mqtt.device_access(config.broker_control.relay_uri.clone())?;
+    let (callback, management) = config.broker_control.open().await?;
+    let fingerprint = tls::fingerprint(&config.device.certificate)?;
     let (operator_listener, operator_tls) = config.operator.open().await?;
     let (device_listener, device_tls) = config.device.open().await?;
     let (storage, mut owner) = Storage::open(&config.state_dir, true)
@@ -125,12 +134,23 @@ async fn serve(config: Config) -> Result<()> {
         .call(|db| Box::pin(db.password()))
         .await
         .context("load despot password")?;
-    let operator = http::operator(storage.clone(), auth::Auth::new(hash)?)?;
+    let operator = http::operator(
+        storage.clone(),
+        auth::Auth::new(hash)?,
+        Some(operator::Setup {
+            broker: broker_access.clone(),
+            fingerprint,
+        }),
+    )?;
+    let device = device::Api::new(storage.clone(), broker_access).router();
+    let callbacks = broker::callbacks(storage.clone(), central);
     let mut terminate = signal(SignalKind::terminate())?;
     tracing::info!(operator = %config.operator.bind, device = %config.device.bind, "HTTPS listeners ready");
     let result = tokio::select! {
         result = tls::serve(operator_listener, operator_tls, operator) => result.context("operator listener stopped"),
-        result = tls::serve(device_listener, device_tls, http::device()) => result.context("device listener stopped"),
+        result = tls::serve(device_listener, device_tls, device) => result.context("device listener stopped"),
+        result = axum::serve(callback, callbacks) => result.context("broker callback listener stopped"),
+        result = management.run(storage.clone()) => result.context("broker revocation worker stopped"),
         result = mqtt::run(storage.clone(), broker) => result.context("MQTT worker stopped"),
         result = &mut owner => {
             result.context("storage task failed")?;

@@ -16,6 +16,20 @@ pub enum Error {
     Precondition,
     #[error("authentication required")]
     Unauthenticated,
+    #[error("device credential is invalid or expired")]
+    UnauthorizedDevice,
+    #[error("the enrollment window is closed")]
+    EnrollmentClosed,
+    #[error("the relay is already enrolled")]
+    AlreadyActive,
+    #[error("enrollment rejected")]
+    Rejected,
+    #[error("digest does not match the payload")]
+    DigestMismatch,
+    #[error("backup belongs to another relay")]
+    IdentityMismatch,
+    #[error("storage or recovery is unavailable")]
+    Unavailable,
     #[error("CSRF token is missing or invalid")]
     Csrf,
     #[error("too many attempts, retry in 30 seconds")]

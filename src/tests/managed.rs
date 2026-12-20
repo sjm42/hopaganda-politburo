@@ -1,0 +1,829 @@
+use std::path::Path;
+
+use axum::{Router, http::StatusCode, response::Response};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
+use hopaganda_proto::{
+    DeviceId, firmware,
+    managed::{
+        self, Availability, ConfigReported, Credentials, Decision, DisplayStatus, EnrollmentReply, EnrollmentRequest,
+        ErrorCode, ErrorReply, Import, PairingReply, PairingRequest, RelayConfig, RelayDisplays, RelayStatus,
+        RevisionCheck, RevisionReply, Secret, Standing, Validate, WifiProfile,
+    },
+};
+use rumqttc::{Publish, QoS};
+use serde::de::DeserializeOwned;
+use sha2::{Digest, Sha256};
+use tempfile::tempdir;
+
+use super::{PHC, RELAY_A, RELAY_B, body, request, session};
+use crate::{
+    auth::Auth,
+    broker::{self, CentralAccount},
+    device::Api,
+    http, mqtt,
+    operator::Setup,
+    storage::{ImportChoices, MqttIdentity, Storage},
+};
+
+const DISPLAY: DeviceId = DeviceId([0x02, 0x11, 0x22, 0x33, 0x44, 0x55]);
+const SECOND: DeviceId = DeviceId([0x02, 0x11, 0x22, 0x33, 0x44, 0x56]);
+
+pub(super) fn broker_access() -> MqttIdentity {
+    MqttIdentity {
+        uri: "mqtts://fictional.example.test:8883".into(),
+        ca: "-----BEGIN CERTIFICATE-----\nZmljdGlvbmFs\n-----END CERTIFICATE-----\n".into(),
+    }
+}
+
+fn enrollment(relay: DeviceId, seed: u8) -> EnrollmentRequest {
+    EnrollmentRequest {
+        relay,
+        model: "Wio-LR2021".into(),
+        firmware: "1.3.0".into(),
+        build: None,
+        capabilities: vec![managed::CAPABILITY.into()],
+        code: "482915".into(),
+        session: Secret::new(URL_SAFE_NO_PAD.encode([seed; 32])).unwrap(),
+        import: Import {
+            displays: vec![managed::DisplayImport {
+                display: DISPLAY,
+                name: "workshop".into(),
+                model: "E1002".into(),
+                firmware: "1.2.0".into(),
+            }],
+            wifi: vec![WifiProfile {
+                ssid: "Fictional-Wi-Fi".into(),
+                password: "fictional-test-wifi-password".into(),
+                ..WifiProfile::default()
+            }],
+            ..Import::default()
+        },
+    }
+}
+
+fn bearer(secret: &Secret) -> String {
+    format!("Bearer {}", secret.as_str())
+}
+
+async fn device_json(
+    app: &Router,
+    path: &str,
+    secret: Option<&Secret>,
+    value: &(impl Validate + serde::Serialize),
+) -> Response {
+    let value = managed::encode(value).unwrap();
+    let mut headers = vec![("content-type", "application/json")];
+    let auth = secret.map(bearer);
+    if let Some(auth) = &auth {
+        headers.push(("authorization", auth.as_str()));
+    }
+    request(app, "POST", &format!("/device/v1/{path}"), &headers, value).await
+}
+
+async fn value<T: DeserializeOwned + Validate>(response: Response) -> T {
+    managed::decode(&body(response).await).unwrap()
+}
+
+async fn device_error(response: Response, status: StatusCode, code: ErrorCode) {
+    assert_eq!(response.status(), status);
+    assert_eq!(value::<ErrorReply>(response).await.error, code);
+}
+
+async fn decision(store: &Storage, request: &EnrollmentRequest, broker: &MqttIdentity, approve: bool) {
+    let (id, code, broker) = (request.relay, request.code.clone(), broker.clone());
+    store
+        .call(move |db| {
+            Box::pin(async move {
+                if approve {
+                    db.approve_enrollment(
+                        id,
+                        &code,
+                        ImportChoices {
+                            wifi: true,
+                            displays: true,
+                            ..Default::default()
+                        },
+                        &broker,
+                    )
+                } else {
+                    db.reject_enrollment(id, &code)
+                }
+            })
+        })
+        .await
+        .unwrap();
+}
+
+pub(super) async fn enrolled(
+    store: &Storage,
+    api: &Router,
+    broker: &MqttIdentity,
+    relay: DeviceId,
+    seed: u8,
+) -> Credentials {
+    store
+        .call(|db| Box::pin(async move { db.open_enrollment() }))
+        .await
+        .unwrap();
+    let enrollment = enrollment(relay, seed);
+    let response = device_json(api, "enrollments", None, &enrollment).await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    assert_eq!(value::<EnrollmentReply>(response).await.state, Decision::Pending);
+    decision(store, &enrollment, broker, true).await;
+    let credentials = collected(api, &enrollment.session).await;
+    assert_eq!(confirm(api, &credentials).await.status(), StatusCode::NO_CONTENT);
+    credentials
+}
+
+async fn collected(api: &Router, session: &Secret) -> Credentials {
+    let reply = collect(api, session).await;
+    assert_eq!(reply.status(), StatusCode::OK);
+    value(reply).await
+}
+
+async fn collect(api: &Router, session: &Secret) -> Response {
+    request(
+        api,
+        "POST",
+        "/device/v1/enrollments/current/collect",
+        &[("authorization", &bearer(session))],
+        "",
+    )
+    .await
+}
+
+async fn confirm(api: &Router, credentials: &Credentials) -> Response {
+    request(
+        api,
+        "POST",
+        "/device/v1/enrollments/current/confirm",
+        &[("authorization", &bearer(&credentials.device_token))],
+        "",
+    )
+    .await
+}
+
+fn operator(store: &Storage) -> Router {
+    http::operator(
+        store.clone(),
+        Auth::new(PHC.clone()).unwrap(),
+        Some(Setup {
+            broker: broker_access(),
+            fingerprint: "a1".repeat(32),
+        }),
+    )
+    .unwrap()
+}
+
+pub(super) async fn callback(app: &Router, path: &str, form: &[(&str, &str)]) -> String {
+    let mut url = reqwest::Url::parse("http://127.0.0.1/").unwrap();
+    url.query_pairs_mut().extend_pairs(form);
+    let result = request(
+        app,
+        "POST",
+        path,
+        &[("content-type", "application/x-www-form-urlencoded")],
+        url.query().unwrap().to_owned(),
+    )
+    .await;
+    assert_eq!(result.status(), StatusCode::OK);
+    String::from_utf8(body(result).await).unwrap()
+}
+
+pub(super) async fn mqtt_login(app: &Router, credentials: &Credentials) -> String {
+    callback(
+        app,
+        "/mqtt/auth",
+        &[
+            ("username", credentials.mqtt.username.as_str()),
+            ("clientid", credentials.mqtt.client_id.as_str()),
+            ("password", credentials.mqtt.password.as_str()),
+            ("protocol", "4"),
+        ],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn enrollment_window_replacement_collect_confirm_and_expiry() {
+    let temp = tempdir().unwrap();
+    let (store, _) = Storage::open(temp.path(), false).await.unwrap();
+    let broker = broker_access();
+    let api = Api::new(store.clone(), broker.clone()).router();
+    let gui = operator(&store);
+    let (cookie, csrf) = session(&gui).await;
+    let headers = [
+        ("cookie", cookie.as_str()),
+        ("content-type", "application/x-www-form-urlencoded"),
+    ];
+    let first = enrollment(RELAY_A, 7);
+    device_error(
+        device_json(&api, "enrollments", None, &first).await,
+        StatusCode::FORBIDDEN,
+        ErrorCode::EnrollmentClosed,
+    )
+    .await;
+    assert_eq!(
+        request(&gui, "POST", "/manage/window", &headers, format!("csrf={csrf}"))
+            .await
+            .status(),
+        StatusCode::SEE_OTHER
+    );
+    let first_reply: EnrollmentReply = value(device_json(&api, "enrollments", None, &first).await).await;
+    assert_eq!(
+        value::<EnrollmentReply>(device_json(&api, "enrollments", None, &first).await).await,
+        first_reply
+    );
+    let second = enrollment(RELAY_A, 8);
+    device_json(&api, "enrollments", None, &second).await;
+    device_error(
+        collect(&api, &first.session).await,
+        StatusCode::UNAUTHORIZED,
+        ErrorCode::Unauthorized,
+    )
+    .await;
+
+    let index = request(&gui, "GET", "/manage", &headers[..1], "").await;
+    assert_eq!(index.status(), StatusCode::OK);
+    let index = String::from_utf8(body(index).await).unwrap();
+    assert!(index.contains("482915") && index.contains("Fictional-Wi-Fi") && index.contains("workshop"));
+    assert!(!index.contains("fictional-test-wifi-password"));
+    let approve = format!("csrf={csrf}&code={}&decision=approve&wifi=1&displays=1", second.code);
+    assert_eq!(
+        request(
+            &gui,
+            "POST",
+            &format!("/manage/enrollments/{RELAY_A}"),
+            &headers,
+            approve
+        )
+        .await
+        .status(),
+        StatusCode::SEE_OTHER
+    );
+    let credentials = collected(&api, &second.session).await;
+    assert_eq!(credentials, collected(&api, &second.session).await);
+    let callback = broker::callbacks(store.clone(), CentralAccount::new("politburo", "central", "fictional"));
+    assert_eq!(mqtt_login(&callback, &credentials).await, "allow");
+    device_error(
+        device_json(
+            &api,
+            "revisions",
+            Some(&credentials.device_token),
+            &RevisionCheck::default(),
+        )
+        .await,
+        StatusCode::UNAUTHORIZED,
+        ErrorCode::Unauthorized,
+    )
+    .await;
+    assert_eq!(confirm(&api, &credentials).await.status(), StatusCode::NO_CONTENT);
+    assert_eq!(confirm(&api, &credentials).await.status(), StatusCode::NO_CONTENT);
+    device_error(
+        collect(&api, &second.session).await,
+        StatusCode::UNAUTHORIZED,
+        ErrorCode::Unauthorized,
+    )
+    .await;
+    device_error(
+        device_json(&api, "enrollments", None, &second).await,
+        StatusCode::CONFLICT,
+        ErrorCode::AlreadyActive,
+    )
+    .await;
+    let assigned = request(&gui, "GET", &format!("/manage/relays/{RELAY_A}"), &headers[..1], "").await;
+    let status = assigned.status();
+    let rendered = String::from_utf8(body(assigned).await).unwrap();
+    assert_eq!(status, StatusCode::OK, "{rendered}");
+    assert!(rendered.contains("workshop"));
+    assert!(!rendered.contains("fictional-test-wifi-password"));
+    let pending = enrollment(RELAY_B, 9);
+    device_json(&api, "enrollments", None, &pending).await;
+    decision(&store, &pending, &broker, false).await;
+    device_error(
+        collect(&api, &pending.session).await,
+        StatusCode::FORBIDDEN,
+        ErrorCode::Rejected,
+    )
+    .await;
+
+    let expiring = enrollment(RELAY_B, 10);
+    device_json(&api, "enrollments", None, &expiring).await;
+    decision(&store, &expiring, &broker, true).await;
+    let expiring_credentials = collected(&api, &expiring.session).await;
+    store
+        .call(|db| Box::pin(async move { db.expire_enrollment(RELAY_B) }))
+        .await
+        .unwrap();
+    device_error(
+        collect(&api, &expiring.session).await,
+        StatusCode::NOT_FOUND,
+        ErrorCode::NotFound,
+    )
+    .await;
+    device_error(
+        confirm(&api, &expiring_credentials).await,
+        StatusCode::UNAUTHORIZED,
+        ErrorCode::Unauthorized,
+    )
+    .await;
+    assert_eq!(mqtt_login(&callback, &expiring_credentials).await, "deny");
+}
+
+async fn application_policy(store: &Storage, config_count: usize) -> (RelayConfig, RelayDisplays) {
+    let mut config = None;
+    let mut displays = None;
+    let mut count = 0;
+    while let Some(publish) = store.call(|db| Box::pin(db.next_publication())).await.unwrap() {
+        assert_eq!(publish.relay, RELAY_A.to_string());
+        match publish.stream.as_str() {
+            "config" => {
+                config = Some(managed::decode(&publish.payload).unwrap());
+                count += 1;
+            }
+            "displays" => displays = Some(managed::decode(&publish.payload).unwrap()),
+            _ => panic!("unexpected initial publication"),
+        }
+        store
+            .call(move |db| Box::pin(db.ack_stream(publish.relay, publish.stream, publish.generation)))
+            .await
+            .unwrap();
+    }
+    assert_eq!(count, config_count);
+    (config.unwrap(), displays.unwrap())
+}
+
+async fn publication(store: &Storage, stream: &str) -> Vec<u8> {
+    let publish = store.call(|db| Box::pin(db.next_publication())).await.unwrap().unwrap();
+    assert_eq!(publish.stream, stream);
+    let bytes = publish.payload;
+    store
+        .call(move |db| Box::pin(db.ack_stream(publish.relay, publish.stream, publish.generation)))
+        .await
+        .unwrap();
+    bytes
+}
+
+#[tokio::test]
+async fn pairings_publish_independently_and_fenced_relay_stops() {
+    let temp = tempdir().unwrap();
+    let (store, _) = Storage::open(temp.path(), false).await.unwrap();
+    let broker = broker_access();
+    let api = Api::new(store.clone(), broker.clone()).router();
+    let auth = enrolled(&store, &api, &broker, RELAY_A, 11).await;
+    let (config, empty) = application_policy(&store, 1).await;
+    assert_eq!(config.relay_settings.wifi[0].ssid, "Fictional-Wi-Fi");
+    assert!(empty.displays.is_empty());
+    let pairing = |display| PairingRequest {
+        display,
+        model: "E1002".into(),
+        firmware: "1.2.0".into(),
+        name: "workshop".into(),
+        build: None,
+    };
+    for _ in 0..2 {
+        let reply: PairingReply =
+            value(device_json(&api, "displays/pending", Some(&auth.device_token), &pairing(DISPLAY)).await).await;
+        assert_eq!(reply.state, Decision::Pending);
+    }
+    let gui = operator(&store);
+    let (cookie, csrf) = session(&gui).await;
+    let headers = [
+        ("cookie", cookie.as_str()),
+        ("content-type", "application/x-www-form-urlencoded"),
+    ];
+    let submit = |id, decision| {
+        (
+            format!("/manage/relays/{RELAY_A}/displays/{id}"),
+            format!("csrf={csrf}&name=lobby&decision={decision}"),
+        )
+    };
+    let (path, form) = submit(DISPLAY, "approve");
+    assert_eq!(
+        request(&gui, "POST", &path, &headers, form).await.status(),
+        StatusCode::SEE_OTHER
+    );
+    let revised: RelayDisplays = managed::decode(&publication(&store, "displays").await).unwrap();
+    assert_eq!(revised.displays[0].name, "lobby");
+    config.display_record(&revised.displays[0].name).encode().unwrap();
+    assert!(revised.revision > empty.revision);
+    let reply: PairingReply =
+        value(device_json(&api, "displays/pending", Some(&auth.device_token), &pairing(DISPLAY)).await).await;
+    assert_eq!(reply.state, Decision::Approved);
+
+    device_json(&api, "displays/pending", Some(&auth.device_token), &pairing(SECOND)).await;
+    let (path, form) = submit(SECOND, "reject");
+    assert_eq!(
+        request(&gui, "POST", &path, &headers, form).await.status(),
+        StatusCode::SEE_OTHER
+    );
+    let reply: PairingReply =
+        value(device_json(&api, "displays/pending", Some(&auth.device_token), &pairing(SECOND)).await).await;
+    assert_eq!(reply.state, Decision::Rejected);
+    assert!(super::next(&store).await.is_none());
+
+    let held = RevisionCheck {
+        content: None,
+        settings: Some(config.revision),
+        displays: Some(revised.revision),
+    };
+    assert_eq!(
+        value::<RevisionReply>(device_json(&api, "revisions", Some(&auth.device_token), &held).await)
+            .await
+            .state,
+        Standing::Current
+    );
+    let ahead = RevisionCheck {
+        settings: Some(config.revision + 1),
+        ..held
+    };
+    assert_eq!(
+        value::<RevisionReply>(device_json(&api, "revisions", Some(&auth.device_token), &ahead).await)
+            .await
+            .state,
+        Standing::Fenced
+    );
+    store.call(|db| Box::pin(db.rebuild())).await.unwrap();
+    assert!(super::next(&store).await.is_none());
+}
+
+#[tokio::test]
+async fn backup_size_digest_identity_and_idempotence() {
+    let temp = tempdir().unwrap();
+    let (store, _) = Storage::open(temp.path(), false).await.unwrap();
+    let broker = broker_access();
+    let api = Api::new(store.clone(), broker.clone()).router();
+    let credentials = enrolled(&store, &api, &broker, RELAY_A, 12).await;
+    let bytes = format!(r#"{{"state":{{"device":"{RELAY_A}","fictional":true}}}}"#).into_bytes();
+    let digest = |bytes: &[u8]| format!("sha-256=:{}:", STANDARD.encode(Sha256::digest(bytes)));
+    let auth = bearer(&credentials.device_token);
+    let upload = |bytes, digest: String| {
+        let auth = auth.clone();
+        let api = &api;
+        async move {
+            request(
+                api,
+                "PUT",
+                "/device/v1/backup",
+                &[
+                    ("authorization", &auth),
+                    ("content-type", "application/octet-stream"),
+                    ("content-digest", &digest),
+                ],
+                bytes,
+            )
+            .await
+        }
+    };
+    assert_eq!(
+        upload(bytes.clone(), digest(&bytes)).await.status(),
+        StatusCode::CREATED
+    );
+    assert_eq!(upload(bytes.clone(), digest(&bytes)).await.status(), StatusCode::OK);
+    let disk = temp.path().join("backups").join(hex::encode(Sha256::digest(&bytes)));
+    assert_eq!(std::fs::read(disk).unwrap(), bytes);
+    device_error(
+        upload(bytes.clone(), digest(b"other")).await,
+        StatusCode::BAD_REQUEST,
+        ErrorCode::DigestMismatch,
+    )
+    .await;
+    let wrong = format!(r#"{{"state":{{"device":"{RELAY_B}"}}}}"#).into_bytes();
+    device_error(
+        upload(wrong.clone(), digest(&wrong)).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        ErrorCode::IdentityMismatch,
+    )
+    .await;
+    let huge = vec![b' '; managed::MAX_ARCHIVE_BYTES + 1];
+    let hash = digest(&huge);
+    device_error(
+        upload(huge, hash).await,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        ErrorCode::TooLarge,
+    )
+    .await;
+
+    for _ in 0..120 {
+        let status = request(&api, "GET", "/device/v1/enrollments/current", &[], "").await;
+        if status.status() == StatusCode::TOO_MANY_REQUESTS {
+            assert_eq!(status.headers()["retry-after"], "60");
+            return;
+        }
+    }
+    panic!("expected rate limit");
+}
+
+fn display_file(version: &str) -> Vec<u8> {
+    let mut bytes = firmware::encode_header("E1002", firmware::DISPLAY_PROJECT, version, 400, &[7; 32], &[3]).unwrap();
+    bytes.extend([1, 2, 3]);
+    bytes
+}
+
+fn relay_file() -> Vec<u8> {
+    let mut bytes = vec![0; firmware::APP_BUILD_END];
+    bytes[0] = 0xe9;
+    bytes[12] = 9;
+    bytes[32..36].copy_from_slice(&0xabcd_5432u32.to_le_bytes());
+    bytes[48..53].copy_from_slice(b"1.3.1");
+    bytes[80..95].copy_from_slice(b"hopaganda-relay");
+    bytes
+}
+
+#[tokio::test]
+async fn firmware_upload_assignment_scope_history_and_ranges() {
+    let temp = tempdir().unwrap();
+    let (store, _) = Storage::open(temp.path(), false).await.unwrap();
+    let broker = broker_access();
+    let api = Api::new(store.clone(), broker.clone()).router();
+    let auth = enrolled(&store, &api, &broker, RELAY_A, 13).await;
+    let other = enrolled(&store, &api, &broker, RELAY_B, 14).await;
+    let gui = operator(&store);
+    let (cookie, csrf) = session(&gui).await;
+    let relay = relay_file();
+    let upload_headers = [
+        ("cookie", cookie.as_str()),
+        ("content-type", "multipart/form-data; boundary=fictional-boundary"),
+    ];
+    let upload = |file: Vec<u8>| {
+        let mut bytes = format!(
+            "--fictional-boundary\r\nContent-Disposition: form-data; name=\"csrf\"\r\n\r\n{csrf}\r\n\
+            --fictional-boundary\r\nContent-Disposition: form-data; name=\"firmware\"; filename=\"fixture.bin\"\r\n\r\n"
+        )
+        .into_bytes();
+        bytes.extend(file);
+        bytes.extend_from_slice(b"\r\n--fictional-boundary--\r\n");
+        request(&gui, "POST", "/manage/firmware", &upload_headers, bytes)
+    };
+    let relay_hash = hex::encode(Sha256::digest(&relay));
+    assert_eq!(upload(relay.clone()).await.status(), StatusCode::OK);
+    let mut wrong = relay.clone();
+    wrong[12] = 0;
+    assert_eq!(upload(wrong).await.status(), StatusCode::BAD_REQUEST);
+
+    let versions = ["1.2.1", "1.2.2", "1.2.3"];
+    let mut hashes = Vec::new();
+    for version in versions {
+        let file = display_file(version);
+        let fingerprint = hex::encode(Sha256::digest(&file));
+        let size = file.len() as u32;
+        assert_eq!(upload(file).await.status(), StatusCode::OK);
+        let display = Some(crate::files::package(&fingerprint, i64::from(size)).unwrap());
+        let relay = Some(crate::files::package(&relay_hash, relay.len() as i64).unwrap());
+        store
+            .call(move |db| {
+                Box::pin(async move {
+                    let mut policy = db.relay_policy(RELAY_A).await?;
+                    policy.relay_settings.display_firmware = display;
+                    policy.relay_settings.relay_firmware = relay;
+                    db.set_policy(RELAY_A, policy).await
+                })
+            })
+            .await
+            .unwrap();
+        hashes.push(fingerprint);
+    }
+    assert_eq!(temp.path().join("firmware").read_dir().unwrap().count(), 4);
+    let download = |secret: &Secret, digest: &str, range: &'static str| {
+        let auth = bearer(secret);
+        let path = format!("/device/v1/firmware/{digest}");
+        let api = &api;
+        async move { request(api, "GET", &path, &[("authorization", &auth), ("range", range)], "").await }
+    };
+    device_error(
+        download(&other.device_token, &hashes[2], "bytes=0-9").await,
+        StatusCode::NOT_FOUND,
+        ErrorCode::NotFound,
+    )
+    .await;
+    device_error(
+        download(&auth.device_token, &hashes[0], "bytes=0-9").await,
+        StatusCode::NOT_FOUND,
+        ErrorCode::NotFound,
+    )
+    .await;
+    for digest in hashes.iter().skip(1) {
+        let response = download(&auth.device_token, digest, "bytes=-3").await;
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert!(response.headers().contains_key("content-range"));
+        assert_eq!(body(response).await, vec![1, 2, 3]);
+    }
+    let response = download(&auth.device_token, &relay_hash, "bytes=999999-").await;
+    assert_eq!(response.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+}
+
+async fn snap(store: &Storage, target: &Path) {
+    let path = target.to_owned();
+    store
+        .call(move |db| Box::pin(async move { db.snapshot(&path).await }))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn revoked_credentials_stay_denied_after_snapshot_restore() {
+    let temp = tempdir().unwrap();
+    let (store, owner) = Storage::open(temp.path(), false).await.unwrap();
+    let broker = broker_access();
+    let api = Api::new(store.clone(), broker.clone()).router();
+    let credentials = enrolled(&store, &api, &broker, RELAY_A, 15).await;
+    let snapshot = temp.path().join("before.db");
+    snap(&store, &snapshot).await;
+    let callbacks = broker::callbacks(store.clone(), CentralAccount::new("politburo", "central", "fictional"));
+    assert_eq!(mqtt_login(&callbacks, &credentials).await, "allow");
+    let gui = operator(&store);
+    let (cookie, csrf) = session(&gui).await;
+    let headers = [
+        ("cookie", cookie.as_str()),
+        ("content-type", "application/x-www-form-urlencoded"),
+    ];
+    let revoke_path = format!("/manage/relays/{RELAY_A}/revoke");
+    assert_eq!(
+        request(
+            &gui,
+            "POST",
+            &revoke_path,
+            &headers,
+            format!("csrf={csrf}&confirm={RELAY_B}&reason=Fictional+loss")
+        )
+        .await
+        .status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        request(
+            &gui,
+            "POST",
+            &revoke_path,
+            &headers,
+            format!("csrf={csrf}&confirm={RELAY_A}&reason=Fictional+loss")
+        )
+        .await
+        .status(),
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(mqtt_login(&callbacks, &credentials).await, "deny");
+    assert!(super::next(&store).await.is_none());
+    let kicks = store.call(|db| Box::pin(async move { db.kicks() })).await.unwrap();
+    assert_eq!(kicks[0].relay, RELAY_A);
+    drop((api, gui, callbacks, store));
+    owner.await.unwrap();
+
+    let restore = tempdir().unwrap();
+    std::fs::copy(&snapshot, restore.path().join("politburo.db")).unwrap();
+    assert!(Storage::open(restore.path(), false).await.is_err());
+    std::fs::copy(
+        temp.path().join("revocations.jsonl"),
+        restore.path().join("revocations.jsonl"),
+    )
+    .unwrap();
+    let (store, _) = Storage::open(restore.path(), false).await.unwrap();
+    let api = Api::new(store.clone(), broker).router();
+    let callbacks = broker::callbacks(store.clone(), CentralAccount::new("politburo", "central", "fictional"));
+    assert_eq!(mqtt_login(&callbacks, &credentials).await, "deny");
+    device_error(
+        device_json(
+            &api,
+            "revisions",
+            Some(&credentials.device_token),
+            &RevisionCheck::default(),
+        )
+        .await,
+        StatusCode::UNAUTHORIZED,
+        ErrorCode::Unauthorized,
+    )
+    .await;
+    let entries = store.call(|db| Box::pin(db.relay_rows())).await.unwrap();
+    assert!(entries[0].revoked.is_some() && entries[0].kick_pending);
+    let kick = kicks[0];
+    store
+        .call(move |db| Box::pin(async move { db.kicked(kick) }))
+        .await
+        .unwrap();
+    assert!(
+        store
+            .call(|db| Box::pin(async move { db.kicks() }))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+fn message(path: &str, bytes: Vec<u8>, retained: bool) -> Publish {
+    let mut message = Publish::new(format!("hopaganda/v1/relay/{RELAY_A}/{path}"), QoS::AtLeastOnce, bytes);
+    message.retain = retained;
+    message
+}
+
+#[tokio::test]
+async fn managed_reports_keep_observed_times_and_check_scope() {
+    let temp = tempdir().unwrap();
+    let (store, _) = Storage::open(temp.path(), false).await.unwrap();
+    let broker = broker_access();
+    let api = Api::new(store.clone(), broker.clone()).router();
+    enrolled(&store, &api, &broker, RELAY_A, 16).await;
+    let (config, _) = application_policy(&store, 1).await;
+    store
+        .call(|db| Box::pin(db.decide_pairing(RELAY_A, DISPLAY, true, "workshop".into())))
+        .await
+        .unwrap();
+    let displays: RelayDisplays = managed::decode(&publication(&store, "displays").await).unwrap();
+    let report = ConfigReported {
+        v: 1,
+        relay: RELAY_A,
+        observed_ms: Some(50),
+        settings: managed::Accepted {
+            revision: Some(config.revision),
+            refused: None,
+        },
+        displays: managed::Accepted {
+            revision: Some(displays.revision),
+            refused: None,
+        },
+        wifi: managed::WifiSource::Central,
+        ssid: Some("Fictional-Wi-Fi".into()),
+    };
+    let first = message("config/reported", managed::encode(&report).unwrap(), true);
+    assert!(mqtt::ingest(&store, &first).await.unwrap());
+    assert!(!mqtt::ingest(&store, &first).await.unwrap());
+
+    let status: RelayStatus = managed::decode(
+        br#"{"v":1,"relay":"001122334455","observed_ms":60,"mode":"managed",
+        "model":"Wio-LR2021","firmware":"1.3.0","uptime_s":50,"displays":1}"#,
+    )
+    .unwrap();
+    assert!(
+        mqtt::ingest(&store, &message("status", managed::encode(&status).unwrap(), false))
+            .await
+            .unwrap()
+    );
+    let display = DisplayStatus {
+        v: 1,
+        relay: RELAY_A,
+        display: DISPLAY,
+        observed_ms: Some(61),
+        model: "E1002".into(),
+        firmware: "1.2.0".into(),
+        build: None,
+        power: None,
+        battery_mv: None,
+        rssi_dbm: None,
+        settings: Default::default(),
+        content: Default::default(),
+    };
+    assert!(
+        !mqtt::ingest(
+            &store,
+            &message(
+                &format!("display/{SECOND}/status"),
+                managed::encode(&display).unwrap(),
+                false
+            )
+        )
+        .await
+        .unwrap()
+    );
+    assert!(
+        mqtt::ingest(
+            &store,
+            &message(
+                &format!("display/{DISPLAY}/status"),
+                managed::encode(&display).unwrap(),
+                false
+            )
+        )
+        .await
+        .unwrap()
+    );
+
+    assert!(
+        mqtt::ingest(
+            &store,
+            &message("availability", Availability::Online.as_bytes().into(), true)
+        )
+        .await
+        .unwrap()
+    );
+    let rows = store.call(|db| Box::pin(db.observed_rows(RELAY_A))).await.unwrap();
+    assert_eq!(rows[0]["topic"], "availability");
+    assert!(rows[0]["observed_ms"].is_null());
+    assert_eq!(rows[1]["observed_ms"], 50);
+    assert!(
+        mqtt::ingest(
+            &store,
+            &message("availability", Availability::Offline.as_bytes().into(), false)
+        )
+        .await
+        .unwrap()
+    );
+    assert!(
+        !mqtt::ingest(&store, &message("availability", b" online".into(), false))
+            .await
+            .unwrap()
+    );
+    let rows = store.call(|db| Box::pin(db.observed_rows(RELAY_A))).await.unwrap();
+    assert!(rows[0]["observed_ms"].is_number() && rows[0]["prior"] == false);
+}

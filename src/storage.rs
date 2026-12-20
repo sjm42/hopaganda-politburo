@@ -17,7 +17,14 @@ use crate::{
     error::{Error, Result},
 };
 
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/001_initial.sql")];
+mod management;
+pub use management::Kick;
+pub use management::{Collection, ImportChoices, MqttIdentity, Policy, digest};
+
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/001_initial.sql"),
+    include_str!("../migrations/002_managed.sql"),
+];
 const DAY_MS: i64 = 86_400_000;
 
 #[derive(Clone)]
@@ -72,6 +79,8 @@ impl Storage {
 pub struct Database {
     connection: Connection,
     state_dir: PathBuf,
+    enrollment: management::Enrollments,
+    journal: management::Journal,
     _lock: File,
 }
 
@@ -100,6 +109,7 @@ pub struct Assignment {
 pub struct Publication {
     pub relay: String,
     pub generation: i64,
+    pub stream: String,
     pub payload: Vec<u8>,
 }
 
@@ -142,7 +152,17 @@ impl Database {
             tx.pragma_update("user_version", index + 1).await?;
             tx.commit().await?;
         }
+        if !state_dir.join("revocations.jsonl").try_exists()?
+            && first(&connection, "SELECT 1 FROM managed_relays LIMIT 1", ())
+                .await?
+                .is_some()
+        {
+            return Err(Error::Invalid("revocation journal is missing for an enrolled database"));
+        }
+        let journal = management::Journal::open(&state_dir)?;
         Ok(Self {
+            enrollment: management::Enrollments::new()?,
+            journal,
             connection,
             state_dir,
             _lock: lock,
@@ -338,41 +358,75 @@ impl Database {
     }
 
     pub async fn next_publication(&self) -> Result<Option<Publication>> {
-        first(
-            &self.connection,
-            "SELECT o.relay_id, o.generation, r.payload
-             FROM outbox o JOIN content_revisions r ON r.revision=o.generation
-             ORDER BY o.generation LIMIT 1",
-            (),
-        )
-        .await?
-        .map(|row| {
-            Ok(Publication {
-                relay: row.get(0)?,
-                generation: row.get(1)?,
-                payload: row.get(2)?,
-            })
-        })
-        .transpose()
-    }
-
-    pub async fn acknowledge(&self, relay: String, generation: i64) -> Result<()> {
-        self.connection
-            .execute(
-                "DELETE FROM outbox WHERE relay_id=?1 AND generation=?2",
-                params![relay, generation],
+        let mut rows = self
+            .connection
+            .query(
+                "SELECT p.relay_id, p.generation, p.payload, p.stream, m.epoch
+             FROM (
+                 SELECT o.relay_id, o.generation, r.payload, 'set' AS stream
+                 FROM outbox o JOIN content_revisions r ON r.revision=o.generation
+                 UNION ALL
+                 SELECT o.relay_id, o.generation, r.payload, o.stream
+                 FROM managed_outbox o JOIN managed_revisions r
+                   ON r.relay_id=o.relay_id AND r.stream=o.stream AND r.revision=o.generation
+             ) p LEFT JOIN managed_relays m ON m.relay_id=p.relay_id
+             WHERE COALESCE(m.fenced,0)=0 ORDER BY p.generation,p.relay_id,p.stream",
+                (),
             )
             .await?;
+        while let Some(row) = rows.next().await? {
+            let relay: String = row.get(0)?;
+            if self.publication_allowed(relay.parse()?, row.get(4)?) {
+                return Ok(Some(Publication {
+                    relay,
+                    generation: row.get(1)?,
+                    payload: row.get(2)?,
+                    stream: row.get(3)?,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    #[cfg(test)]
+    pub async fn acknowledge(&self, relay: String, generation: i64) -> Result<()> {
+        self.ack_stream(relay, "set".into(), generation).await
+    }
+
+    pub async fn ack_stream(&self, relay: String, stream: String, generation: i64) -> Result<()> {
+        if stream == "set" {
+            self.connection
+                .execute(
+                    "DELETE FROM outbox WHERE relay_id=?1 AND generation=?2",
+                    params![relay, generation],
+                )
+                .await?;
+        } else {
+            self.connection
+                .execute(
+                    "DELETE FROM managed_outbox WHERE relay_id=?1 AND stream=?2 AND generation=?3",
+                    params![relay, stream, generation],
+                )
+                .await?;
+        }
         Ok(())
     }
 
     pub async fn rebuild(&self) -> Result<()> {
-        self.connection
-            .execute(
-                "INSERT OR REPLACE INTO outbox SELECT relay_id, revision FROM desired",
-                (),
-            )
+        let tx = self.connection.unchecked_transaction().await?;
+        tx.execute(
+            "INSERT OR REPLACE INTO outbox SELECT relay_id, revision FROM desired",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR REPLACE INTO managed_outbox SELECT relay_id, stream, revision FROM managed_desired",
+            (),
+        )
+        .await?;
+        tx.execute("DELETE FROM managed_reports WHERE topic='availability'", ())
             .await?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -402,7 +456,12 @@ impl Database {
             && destination
                 .file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| name == "politburo.db" || name.starts_with("politburo.db-") || name == "owner.lock")
+                .is_some_and(|name| {
+                    name == "politburo.db"
+                        || name.starts_with("politburo.db-")
+                        || name == "owner.lock"
+                        || name == "revocations.jsonl"
+                })
         {
             return Err(Error::Invalid(
                 "snapshot destination conflicts with live database files",
@@ -461,7 +520,15 @@ async fn next_revision(connection: &Connection, at: i64) -> Result<i64> {
     )
     .await?
     .get(0)?;
-    Ok(at.max(last.checked_add(1).ok_or(Error::Exhausted)?))
+    policy_revision(at, last)
+}
+
+fn policy_revision(at: i64, last: i64) -> Result<i64> {
+    i64::try_from(hopaganda_proto::state::next_revision(
+        u64::try_from(at)?,
+        u64::try_from(last)?,
+    ))
+    .map_err(|_| Error::Exhausted)
 }
 
 async fn issue(connection: &Connection, relay: &str, operation: &Operation<'_>, at: i64) -> Result<i64> {
@@ -538,7 +605,7 @@ fn path_text(path: &Path) -> Result<&str> {
         .ok_or(Error::Invalid("database and snapshot paths must be UTF-8"))
 }
 
-fn now_ms() -> Result<i64> {
+pub(crate) fn now_ms() -> Result<i64> {
     Ok(i64::try_from(
         SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_millis(),
     )?)

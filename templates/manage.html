@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relay management · Hopaganda Politburo</title></head>
+<body><main>
+<p><a href="/">Operator home</a></p>
+<h1>Relay management</h1>
+<p>Device HTTPS certificate SHA-256 <code>{{ fingerprint }}</code></p>
+<form method="post" action="/manage/window">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if window_open %}<p>Enrollment is open.</p>{% endif %}
+  <button>Open enrollment for 15 minutes</button>
+</form>
+{% if enrollments %}
+<h2>Pending enrollments</h2>
+{% for row in enrollments %}
+<section>
+<h3>{{ row.relay }} · {{ row.model }} · {{ row.firmware }}</h3>
+<p>Confirm code <strong>{{ row.code }}</strong> on the relay.</p>
+{% if row.state == "approved" %}
+<p>Approved. Waiting for the relay to confirm its credentials.</p>
+{% else %}
+<form method="post" action="/manage/enrollments/{{ row.relay }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="code" value="{{ row.code }}">
+  <fieldset><legend>Import from this relay</legend>
+    {% if row.preview.wifi %}<label><input type="checkbox" name="wifi" value="1" checked>
+      Wi-Fi profiles · {{ row.preview.wifi | join(sep=", ") }}</label><br>{% endif %}
+    {% if row.preview.displays %}<label><input type="checkbox" name="displays" value="1" checked>
+      Display names · {{ row.preview.displays | join(sep=", ") }}</label><br>{% endif %}
+    <label><input type="checkbox" name="relay_settings" value="1" checked>
+      Relay settings · {{ row.preview.hostname }} {{ row.preview.time_zone }} {{ row.preview.ntp }}
+      {% if row.preview.oled_timeout_s %}· OLED {{ row.preview.oled_timeout_s }} s{% endif %}</label><br>
+    {% if row.preview.admin_token %}<label><input type="checkbox" name="admin_token" value="1" checked>
+      Relay admin token hash</label><br>{% endif %}
+    {% if row.preview.display_admin_token %}<label><input type="checkbox" name="display_admin_token" value="1" checked>
+      Display admin token hash</label>{% endif %}
+  </fieldset>
+  <button name="decision" value="approve">Approve</button>
+  <button name="decision" value="reject">Reject</button>
+</form>
+{% endif %}
+</section>
+{% endfor %}
+{% endif %}
+<h2>Relays</h2>
+<ul>{% for relay in relays %}
+<li><a href="/manage/relays/{{ relay.relay }}">{{ relay.relay }}</a> · {{ relay.model }} · {{ relay.firmware }}
+  {% if relay.revoked %}· Revoked · {{ relay.revoked.reason }} ·
+    {% if relay.kick_pending %}Broker disconnect pending{% else %}Broker disconnect confirmed{% endif %}
+  {% elif relay.fenced %}· Publishing fenced{% endif %}
+</li>{% endfor %}</ul>
+<h2>Firmware</h2>
+<form method="post" action="/manage/firmware" enctype="multipart/form-data">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Display package or relay image <input type="file" name="firmware" required></label>
+  <button>Upload</button>
+</form>
+<ul>{% for file in files %}
+<li>{{ file[1] }} · {{ file[3] }} · {{ file[4] }} · {{ file[2] }} bytes · <code>{{ file[0] }}</code></li>
+{% endfor %}</ul>
+</main></body></html>

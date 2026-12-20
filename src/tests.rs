@@ -26,6 +26,8 @@ use crate::{
 mod broker;
 #[path = "tests/https.rs"]
 mod https;
+#[path = "tests/managed.rs"]
+mod managed;
 
 const RELAY_A: DeviceId = DeviceId([0, 0x11, 0x22, 0x33, 0x44, 0x55]);
 const RELAY_B: DeviceId = DeviceId([0, 0x11, 0x22, 0x33, 0x44, 0x56]);
@@ -313,7 +315,7 @@ async fn session(app: &Router) -> (String, String) {
 async fn operator_api_contract() {
     let dir = tempdir().unwrap();
     let (store, _) = Storage::open(dir.path(), false).await.unwrap();
-    let app = http::operator(store.clone(), Auth::new(PHC.clone()).unwrap()).unwrap();
+    let app = http::operator(store.clone(), Auth::new(PHC.clone()).unwrap(), None).unwrap();
     let (cookie, csrf) = session(&app).await;
     let read = [("cookie", cookie.as_str())];
     let write = [read[0], ("x-csrf-token", &csrf), ("content-type", "application/json")];
@@ -411,7 +413,7 @@ async fn operator_api_contract() {
     assert_eq!(preview.headers()[header::CONTENT_TYPE], "image/png");
     assert_eq!(preview.headers()["x-hopaganda-preview"], "reference");
     assert!(body(preview).await.starts_with(b"\x89PNG\r\n\x1a\n"));
-    let device = http::device();
+    let device = crate::device::Api::new(store.clone(), managed::broker_access()).router();
     assert_eq!(
         request(&device, "GET", "/health", &[], "").await.status(),
         StatusCode::OK

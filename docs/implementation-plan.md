@@ -96,8 +96,10 @@ start phase 2. A contract change after gate 0 goes through lane A with updated v
 
 ### 1B · Device interface and managed topics (lane B, after gate 0)
 
-Implement against `hopaganda_proto::managed`: decode every body and payload with `managed::decode`, emit with
-`managed::encode`, and add no local copies of the types. Ask lane A for any contract change.
+Use `managed::decode` and `managed::encode` for JSON device bodies and MQTT records. Use the shared
+`managed::Availability` codec for bare ASCII presence and the v1 Postcard codec for content and its acceptance.
+Stream archive and firmware bytes in their original formats. Ask lane A for shared contract changes.
+[Managed wire formats](https://github.com/sjm42/hopaganda-proto/blob/master/docs/mqtt.md#managed-pilot)
 
 - **Device listener routes** per `device-api.md`, all under `/device/v1`, each bounded before reading the body:
   - Enrollment: request (window-gated, one pending request per relay ID, a new session secret replaces it), poll,

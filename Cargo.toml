@@ -8,14 +8,18 @@ publish = false
 [dependencies]
 anyhow = "1"
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash"] }
-axum = { version = "0.8", default-features = false, features = ["form", "http1", "json", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["form", "http1", "json", "multipart", "tokio"] }
+base64 = "0.22"
 clap = { version = "4.5", features = ["derive"] }
 getrandom = "0.4"
 hex = "0.4"
-hopaganda-proto = { path = "../hopaganda-proto", features = ["json"] }
+hmac = "0.13"
+hopaganda-proto = { path = "../hopaganda-proto", features = ["hash", "json"] }
 hopaganda-render = { path = "../hopaganda-render", features = ["proto", "png"] }
+http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["service", "tokio"] }
+reqwest = { version = "0.13", default-features = false }
 rpassword = "7"
 rumqttc = { version = "0.25", default-features = false, features = ["use-rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
@@ -27,8 +31,9 @@ subtle = "2"
 tempfile = "3"
 tera = { version = "2.4", default-features = false }
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-rustls = { version = "0.26", default-features = false }
+tokio-util = { version = "0.7", features = ["io"] }
 toml = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

@@ -46,6 +46,13 @@ fn certificates(path: &Path) -> Result<Vec<CertificateDer<'static>>> {
     .with_context(|| format!("parse certificates in {}", path.display()))
 }
 
+pub fn fingerprint(path: &Path) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let chain = certificates(path)?;
+    let cert = chain.first().context("device TLS chain is empty")?;
+    Ok(hex::encode(Sha256::digest(cert.as_ref())))
+}
+
 pub fn server_config(certificate: &Path, key: &Path) -> Result<Arc<ServerConfig>> {
     let certs = certificates(certificate)?;
     let private = rustls_pemfile::private_key(&mut BufReader::new(File::open(key).context("open HTTPS key")?))?
@@ -83,10 +90,10 @@ pub async fn serve(listener: TcpListener, acceptor: TlsAcceptor, router: Router)
                 }
             }
             incoming = listener.accept() => {
-                let (stream, _) = incoming.context("accept HTTPS connection")?;
+                let (stream, peer) = incoming.context("accept HTTPS connection")?;
                 let Ok(permit) = connections.clone().try_acquire_owned() else { continue };
                 let acceptor = acceptor.clone();
-                let service = TowerToHyperService::new(router.clone());
+                let service = TowerToHyperService::new(router.clone().layer(axum::Extension(peer.ip())));
                 tasks.spawn(async move {
                     let _permit = permit;
                     let Ok(Ok(stream)) = timeout(Duration::from_secs(5), acceptor.accept(stream)).await else {

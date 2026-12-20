@@ -17,3 +17,9 @@ client_id = "politburo"
 username = "politburo"
 password_file = "/etc/politburo/mqtt-password"
 ca = "/etc/politburo/mqtt-ca.pem"
+
+[broker_control]
+bind = "127.0.0.1:9090"
+management = "127.0.0.1:6060"
+management_token_file = "/etc/politburo/rmqtt-admin.token"
+# relay_uri = "mqtts://public-broker.example.test:8883"

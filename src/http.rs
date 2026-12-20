@@ -6,7 +6,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, Version, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Redirect, Response},
-    routing::{any, get, post, put},
+    routing::{get, post, put},
 };
 use hopaganda_proto::json;
 use serde::{Deserialize, de::DeserializeOwned};
@@ -21,21 +21,26 @@ use crate::{
 };
 
 #[derive(Clone)]
-struct Operator {
-    storage: Storage,
-    auth: Auth,
-    templates: Arc<Tera>,
+pub(crate) struct Operator {
+    pub(crate) storage: Storage,
+    pub(crate) auth: Auth,
+    pub(crate) templates: Arc<Tera>,
+    pub(crate) setup: Option<crate::operator::Setup>,
 }
 
-pub fn operator(storage: Storage, auth: Auth) -> Result<Router> {
+pub fn operator(storage: Storage, auth: Auth, setup: Option<crate::operator::Setup>) -> Result<Router> {
     let mut templates = Tera::default();
     templates.add_raw_templates([
         ("login.html", include_str!("../templates/login.html")),
         ("operator.html", include_str!("../templates/operator.html")),
+        ("manage.html", include_str!("../templates/manage.html")),
+        ("relay.html", include_str!("../templates/relay.html")),
+        ("firmware.html", include_str!("../templates/firmware.html")),
     ])?;
     let state = Operator {
         storage,
         auth,
+        setup,
         templates: Arc::new(templates),
     };
     let api = Router::new()
@@ -50,17 +55,11 @@ pub fn operator(storage: Storage, auth: Auth) -> Result<Router> {
         .route("/login", get(login_page).post(login))
         .route("/logout", post(logout))
         .merge(api)
+        .merge(crate::operator::routes())
         .with_state(state)
         .layer(DefaultBodyLimit::max(16 * 1024))
         .layer(middleware::from_fn(operator_headers))
         .layer(middleware::from_fn(http_version)))
-}
-
-pub fn device() -> Router {
-    Router::new()
-        .route("/health", get(|| async { "ok\n" }))
-        .fallback(any(|| async { StatusCode::NOT_FOUND }))
-        .layer(middleware::from_fn(http_version))
 }
 
 async fn operator_headers(request: Request, next: Next) -> Response {
@@ -76,7 +75,7 @@ async fn operator_headers(request: Request, next: Next) -> Response {
     response
 }
 
-async fn http_version(request: Request, next: Next) -> Response {
+pub(crate) async fn http_version(request: Request, next: Next) -> Response {
     if request.version() != Version::HTTP_11 {
         return StatusCode::HTTP_VERSION_NOT_SUPPORTED.into_response();
     }

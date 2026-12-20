@@ -1,7 +1,11 @@
 use std::{path::PathBuf, time::Duration};
 
 use anyhow::{Context, Result, ensure};
-use hopaganda_proto::{DeviceId, Message, Report, ReportResult, Target, decode};
+use hopaganda_proto::{
+    DeviceId, Message, Report, ReportResult, Target, decode,
+    managed::{self, Availability, ConfigReported, DisplayStatus, RelayStatus},
+};
+use rumqttc::SubscribeFilter;
 use rumqttc::{AsyncClient, Event, MqttOptions, Outgoing, Packet, Publish, QoS, SubscribeReasonCode};
 use serde::Deserialize;
 use tokio::{sync::mpsc, task::JoinSet, time::Instant};
@@ -12,7 +16,13 @@ use crate::{
 };
 
 const ROOT: &str = "hopaganda/v1/relay";
-const REPORT_FILTER: &str = "hopaganda/v1/relay/+/reported";
+pub const REPORT_FILTERS: &[&str] = &[
+    "hopaganda/v1/relay/+/reported",
+    "hopaganda/v1/relay/+/config/reported",
+    "hopaganda/v1/relay/+/status",
+    "hopaganda/v1/relay/+/availability",
+    "hopaganda/v1/relay/+/display/+/status",
+];
 const REPLY_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Deserialize)]
@@ -27,6 +37,33 @@ pub struct Broker {
 }
 
 impl Broker {
+    pub fn central_account(&self) -> Result<crate::broker::CentralAccount> {
+        let password = std::fs::read_to_string(&self.password_file).context("read MQTT password file")?;
+        let password = password.strip_suffix('\n').unwrap_or(&password);
+        ensure!(
+            self.client_id.parse::<DeviceId>().is_err(),
+            "central MQTT client ID must differ from relay IDs"
+        );
+        Ok(crate::broker::CentralAccount::new(
+            &self.client_id,
+            &self.username,
+            password,
+        ))
+    }
+
+    pub fn device_access(&self, uri: Option<String>) -> Result<crate::storage::MqttIdentity> {
+        let host = if self.host.contains(':') && !self.host.starts_with('[') {
+            format!("[{}]", self.host)
+        } else {
+            self.host.clone()
+        };
+        let uri = uri.unwrap_or_else(|| format!("mqtts://{host}:{}", self.port));
+        Ok(crate::storage::MqttIdentity {
+            uri,
+            ca: std::fs::read_to_string(&self.ca).context("read MQTT CA for enrolled devices")?,
+        })
+    }
+
     pub fn options(&self) -> Result<MqttOptions> {
         let password = std::fs::read_to_string(&self.password_file).context("read MQTT password file")?;
         let password = password.strip_suffix('\n').unwrap_or(&password);
@@ -60,7 +97,7 @@ pub async fn run(storage: Storage, mut options: MqttOptions) -> Result<()> {
         .set_clean_session(true)
         .set_inflight(1)
         .set_manual_acks(true)
-        .set_max_packet_size(8192, 8192)
+        .set_max_packet_size(32 * 1024, 32 * 1024)
         .set_keep_alive(Duration::from_secs(15));
     let mut backoff = Duration::from_secs(1);
     loop {
@@ -100,7 +137,11 @@ async fn connected_session(storage: &Storage, options: MqttOptions) -> Result<()
         "expected MQTT CONNACK"
     );
     client
-        .try_subscribe(REPORT_FILTER, QoS::AtLeastOnce)
+        .try_subscribe_many(
+            REPORT_FILTERS
+                .iter()
+                .map(|name| SubscribeFilter::new((*name).into(), QoS::AtLeastOnce)),
+        )
         .context("queue MQTT report subscription")?;
     let subscribe_deadline = Instant::now() + REPLY_TIMEOUT;
     let mut subscribed = false;
@@ -115,14 +156,15 @@ async fn connected_session(storage: &Storage, options: MqttOptions) -> Result<()
                 anyhow::bail!("MQTT acknowledgement timed out");
             }
             _ = idle.tick(), if subscribed && flight.is_none() => {
-                if let Some(publication) = storage.call(|db| Box::pin(db.next_publication())).await? {
-                    flight = Some(InFlight::send(&client, publication)?);
-                }
+                let sender = client.clone();
+                flight = storage.call(move |db| Box::pin(async move {
+                    db.next_publication().await?.map(|publication| InFlight::send(&sender, publication)).transpose()
+                })).await?;
             }
             event = events.recv() => match event.context("MQTT driver exited")?? {
                 Event::Incoming(Packet::SubAck(ack)) if !subscribed => {
                     ensure!(
-                        ack.return_codes == [SubscribeReasonCode::Success(QoS::AtLeastOnce)],
+                        ack.return_codes == vec![SubscribeReasonCode::Success(QoS::AtLeastOnce); REPORT_FILTERS.len()],
                         "broker did not grant the QoS 1 report subscription"
                     );
                     storage.call(|db| Box::pin(db.rebuild())).await?;
@@ -136,7 +178,7 @@ async fn connected_session(storage: &Storage, options: MqttOptions) -> Result<()
                 }
                 Event::Incoming(Packet::PubAck(ack)) => {
                     if let Some(sent) = flight.take_if(|sent| sent.packet == Some(ack.pkid)) {
-                        storage.call(move |db| Box::pin(db.acknowledge(sent.relay, sent.generation))).await?;
+                        storage.call(move |db| Box::pin(db.ack_stream(sent.relay, sent.stream, sent.generation))).await?;
                         idle.reset_immediately();
                     }
                 }
@@ -153,56 +195,133 @@ async fn connected_session(storage: &Storage, options: MqttOptions) -> Result<()
 struct InFlight {
     relay: String,
     generation: i64,
+    stream: String,
     packet: Option<u16>,
     deadline: Instant,
 }
 
 impl InFlight {
-    fn send(client: &AsyncClient, publication: Publication) -> Result<Self> {
+    fn send(client: &AsyncClient, publication: Publication) -> crate::error::Result<Self> {
         client
             .try_publish(
-                set_topic(&publication.relay),
+                format!("{ROOT}/{}/{}", publication.relay, publication.stream),
                 QoS::AtLeastOnce,
                 true,
                 publication.payload,
             )
-            .context("queue MQTT content publish")?;
+            .map_err(|_| crate::error::Error::Unavailable)?;
         Ok(Self {
             relay: publication.relay,
             generation: publication.generation,
+            stream: publication.stream,
             packet: None,
             deadline: Instant::now() + REPLY_TIMEOUT,
         })
     }
 }
 
+#[cfg(test)]
 pub fn set_topic(relay: &str) -> String {
     format!("{ROOT}/{relay}/set")
 }
 
 pub async fn ingest(storage: &Storage, publish: &Publish) -> crate::error::Result<bool> {
-    let Some((relay, revision)) = accepted(&publish.topic, &publish.payload) else {
+    let Some((relay, suffix)) = topic(&publish.topic) else {
         return Ok(false);
     };
-    storage
-        .call(move |db| Box::pin(db.accept_report(relay, revision)))
-        .await
-}
-
-fn accepted(topic: &str, payload: &[u8]) -> Option<(DeviceId, u64)> {
-    let route: DeviceId = topic
-        .strip_prefix(ROOT)?
-        .strip_prefix('/')?
-        .strip_suffix("/reported")?
-        .parse()
-        .ok()?;
-    match decode(payload).ok()? {
-        Message::Report(Report {
-            relay,
+    if suffix == "reported" {
+        let Ok(Message::Report(Report {
+            relay: sender,
             target: Target::Relay(target),
             revision,
             result: ReportResult::Accepted,
-        }) if route == relay && route == target => Some((relay, revision)),
-        _ => None,
+        })) = decode(&publish.payload)
+        else {
+            return Ok(false);
+        };
+        if sender != relay || target != relay {
+            return Ok(false);
+        }
+        return storage
+            .call(move |db| Box::pin(db.accept_report(relay, revision)))
+            .await;
     }
+
+    let Some(report) = observation(relay, suffix, &publish.payload) else {
+        return Ok(false);
+    };
+    let suffix = suffix.to_owned();
+    let payload = publish.payload.to_vec();
+    let retained = publish.retain;
+    storage
+        .call(move |db| Box::pin(db.record_observation(relay, suffix, report, payload, retained)))
+        .await
+}
+
+pub struct Observation {
+    pub display: Option<DeviceId>,
+    pub observed: Option<u64>,
+    pub revisions: Vec<(&'static str, u64)>,
+    pub applied: Option<u64>,
+}
+
+fn observation(relay: DeviceId, suffix: &str, body: &[u8]) -> Option<Observation> {
+    let (observed, revisions, display, applied) = match suffix {
+        "config/reported" => {
+            let report: ConfigReported = managed::decode(body).ok()?;
+            if report.relay != relay {
+                return None;
+            }
+            let revisions = [("config", report.settings), ("displays", report.displays)]
+                .into_iter()
+                .flat_map(|(stream, acceptance)| {
+                    acceptance
+                        .revision
+                        .into_iter()
+                        .chain(acceptance.refused.map(|r| r.revision))
+                        .map(move |revision| (stream, revision))
+                })
+                .collect();
+            (report.observed_ms, revisions, None, None)
+        }
+        "status" => {
+            let report: RelayStatus = managed::decode(body).ok()?;
+            if report.relay != relay {
+                return None;
+            }
+            (report.observed_ms, revisions(report.content_revision), None, None)
+        }
+        "availability" => {
+            Availability::decode(body).ok()?;
+            (None, Vec::new(), None, None)
+        }
+        _ => {
+            let display: DeviceId = suffix.strip_prefix("display/")?.strip_suffix("/status")?.parse().ok()?;
+            let report: DisplayStatus = managed::decode(body).ok()?;
+            if report.display != display || report.relay != relay {
+                return None;
+            }
+            (
+                report.observed_ms,
+                revisions(report.content.stored.into_iter().chain(report.content.applied)),
+                Some(display),
+                report.content.applied,
+            )
+        }
+    };
+    Some(Observation {
+        display,
+        observed,
+        revisions,
+        applied,
+    })
+}
+
+fn revisions(values: impl IntoIterator<Item = u64>) -> Vec<(&'static str, u64)> {
+    values.into_iter().map(|revision| ("set", revision)).collect()
+}
+
+pub fn topic(name: &str) -> Option<(DeviceId, &str)> {
+    let (relay, suffix) = name.strip_prefix(ROOT)?.strip_prefix('/')?.split_once('/')?;
+    Some((relay.parse().ok()?, suffix))
 }

@@ -52,7 +52,9 @@ rules = [
      "connect"],
     ["allow", {{ user = "politburo", clientid = "politburo" }}, "publish", ["hopaganda/v1/relay/+/set"]],
     ["allow", {{ user = "politburo", clientid = "politburo" }},
-     "subscribe", [{{ eq = "hopaganda/v1/relay/+/reported" }}]],
+     "subscribe", [{{ eq = "hopaganda/v1/relay/+/reported" }}, {{ eq = "hopaganda/v1/relay/+/config/reported" }},
+                   {{ eq = "hopaganda/v1/relay/+/status" }}, {{ eq = "hopaganda/v1/relay/+/availability" }},
+                   {{ eq = "hopaganda/v1/relay/+/display/+/status" }}]],
 "#
         );
         for id in [RELAY_A, RELAY_B] {
@@ -102,6 +104,53 @@ message_expiry_interval = "0s"
             cert,
             child: None,
         }
+    }
+
+    fn configure_callbacks(&self, callbacks: std::net::SocketAddr, management: std::net::SocketAddr, token: &str) {
+        let config_path = self.temp.path().join("broker.toml");
+        let config = std::fs::read_to_string(&config_path)
+            .unwrap()
+            .replace(
+                r#"["rmqtt-retainer"]"#,
+                r#"["rmqtt-retainer", "rmqtt-auth-http", "rmqtt-http-api"]"#,
+            )
+            .replace(
+                r#"["rmqtt-http-api", "rmqtt-shared-subscription"]"#,
+                r#"["rmqtt-shared-subscription"]"#,
+            );
+        std::fs::write(config_path, config).unwrap();
+        let plugins = self.temp.path().join("plugins");
+        std::fs::write(plugins.join("rmqtt-acl.toml"), r#"rules = [["deny", "all"]]"#).unwrap();
+        std::fs::write(
+            plugins.join("rmqtt-auth-http.toml"),
+            format!(
+                r#"
+http_timeout = "3s"
+deny_if_error = true
+disconnect_if_pub_rejected = true
+http_auth_req.url = "http://{callbacks}/mqtt/auth"
+http_auth_req.method = "post"
+http_auth_req.headers = {{ content-type = "application/x-www-form-urlencoded" }}
+http_auth_req.params = {{ clientid = "%c", username = "%u", password = "%P", protocol = "%r" }}
+http_acl_req.url = "http://{callbacks}/mqtt/acl"
+http_acl_req.method = "post"
+http_acl_req.headers = {{ content-type = "application/x-www-form-urlencoded" }}
+http_acl_req.params = {{ access = "%A", username = "%u", clientid = "%c", topic = "%t" }}
+"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            plugins.join("rmqtt-http-api.toml"),
+            format!(
+                r#"
+http_laddr = "{management}"
+http_request_log = false
+http_bearer_token = "{token}"
+"#
+            ),
+        )
+        .unwrap();
     }
 
     async fn start(&mut self) {
@@ -336,4 +385,140 @@ async fn rmqtt_tls_delivery_and_restart() {
     let (_, _wire, rebuilt) = broker.subscribe(RELAY_A, true).await;
     assert_eq!(rebuilt.payload.as_ref(), pending.payload);
     assert_eq!(a.receive(&rebuilt.topic, &rebuilt.payload, true).0, Decision::Ignore);
+}
+
+#[tokio::test]
+#[ignore = "starts disposable RMQTT with the real Politburo callbacks and management API"]
+async fn rmqtt_managed_callbacks_and_kick() {
+    use crate::{
+        broker::{CentralAccount, Management, callbacks},
+        device::Api,
+        storage::MqttIdentity,
+    };
+    use hopaganda_proto::managed::{self, Availability, RelayConfig, RelayDisplays};
+
+    let dir = tempdir().unwrap();
+    let (store, _) = Storage::open(dir.path(), false).await.unwrap();
+    let callback = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let socket = callback.local_addr().unwrap();
+    let management = TcpListener::bind("127.0.0.1:0").unwrap();
+    let management_addr = management.local_addr().unwrap();
+    let token = "1a".repeat(32);
+    let mut tasks = JoinSet::new();
+    let control = callbacks(
+        store.clone(),
+        CentralAccount::new("politburo", "central", CENTRAL_PASSWORD),
+    );
+    tasks.spawn(async move { axum::serve(callback, control).await.unwrap() });
+
+    let mut broker = Broker::new();
+    broker.configure_callbacks(socket, management_addr, &token);
+    let access = MqttIdentity {
+        uri: format!("mqtts://127.0.0.1:{}", broker.port),
+        ca: std::fs::read_to_string(&broker.cert).unwrap(),
+    };
+    let api = Api::new(store.clone(), access.clone()).router();
+    let credentials = super::managed::enrolled(&store, &api, &access, RELAY_A, 20).await;
+    drop(management);
+    broker.start().await;
+    let central = broker.options("politburo", "central", CENTRAL_PASSWORD);
+    let store_2 = store.clone();
+    tasks.spawn(async move { mqtt::run(store_2, central).await.unwrap() });
+    drain(&store).await;
+
+    let relay = || {
+        broker.options(
+            credentials.mqtt.client_id.as_str(),
+            credentials.mqtt.username.as_str(),
+            credentials.mqtt.password.as_str(),
+        )
+    };
+    let (client, mut driver) = AsyncClient::new(relay(), 8);
+    assert!(matches!(poll(&mut driver).await, Event::Incoming(Packet::ConnAck(_))));
+    client
+        .subscribe_many(["config", "displays"].map(|stream| {
+            rumqttc::SubscribeFilter::new(format!("hopaganda/v1/relay/{RELAY_A}/{stream}"), QoS::AtLeastOnce)
+        }))
+        .await
+        .unwrap();
+    assert_eq!(
+        suback(&mut driver).await,
+        [SubscribeReasonCode::Success(QoS::AtLeastOnce); 2]
+    );
+    let mut config = None;
+    let mut displays = None;
+    timeout(TIMEOUT, async {
+        while config.is_none() || displays.is_none() {
+            if let Event::Incoming(Packet::Publish(publish)) = poll(&mut driver).await {
+                assert!(publish.retain);
+                if publish.topic.ends_with("/config") {
+                    config = managed::decode::<RelayConfig>(&publish.payload).ok();
+                }
+                if publish.topic.ends_with("/displays") {
+                    displays = managed::decode::<RelayDisplays>(&publish.payload).ok();
+                }
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(config.unwrap().relay, RELAY_A);
+    assert!(displays.unwrap().displays.is_empty());
+    client
+        .subscribe(format!("hopaganda/v1/relay/{RELAY_B}/config"), QoS::AtLeastOnce)
+        .await
+        .unwrap();
+    assert_eq!(suback(&mut driver).await, [SubscribeReasonCode::Failure]);
+    client
+        .publish(
+            format!("hopaganda/v1/relay/{RELAY_A}/availability"),
+            QoS::AtLeastOnce,
+            true,
+            Availability::Online.as_bytes(),
+        )
+        .await
+        .unwrap();
+    timeout(TIMEOUT, async {
+        while !matches!(poll(&mut driver).await, Event::Incoming(Packet::PubAck(_))) {}
+        loop {
+            let evidence = store.call(|db| Box::pin(db.observed_rows(RELAY_A))).await.unwrap();
+            if evidence.iter().any(|row| row["topic"] == "availability") {
+                break;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let manager = Management::new(management_addr, token).unwrap();
+    let store_2 = store.clone();
+    tasks.spawn(async move { manager.run(store_2).await.unwrap() });
+    store
+        .call(|db| Box::pin(async move { db.revoke(RELAY_A, "001122334455", "Fictional loss".into()).await }))
+        .await
+        .unwrap();
+    timeout(TIMEOUT, async {
+        loop {
+            match driver.poll().await {
+                Err(_) | Ok(Event::Incoming(Packet::Disconnect)) => break,
+                _ => {}
+            }
+        }
+        while !store
+            .call(|db| Box::pin(async move { db.kicks() }))
+            .await
+            .unwrap()
+            .is_empty()
+        {
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let (_, mut refused) = AsyncClient::new(relay(), 8);
+    assert!(matches!(
+        timeout(TIMEOUT, refused.poll()).await.unwrap(),
+        Err(ConnectionError::ConnectionRefused(_))
+    ));
 }
