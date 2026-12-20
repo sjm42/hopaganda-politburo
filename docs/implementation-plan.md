@@ -204,6 +204,8 @@ Relay policy saves report the invalid form field and validate the full MQTT reco
 committing the update.
 Firmware rollout compares assigned and reported package digests on Fleet and relay pages. Approved displays show
 their reported version against the assigned package for their model.
+Relay and display names follow the shared hostname rule. The relay page warns about dots and underscores until
+the relay and display firmware rollout catches up.
 
 - Central relay settings (time zone, hostname, NTP server, OLED timeout, reporting intervals, Wi-Fi profiles, admin
   token hash, firmware assignment) and display policy (power mode, battery and USB check-in, jitter, refresh, admin
@@ -219,8 +221,9 @@ their reported version against the assigned package for their model.
 
 ## Phase 4 · Backups and operations
 
-- Archive retention and despot-only download; the upload route comes in 1B and the relay's uploader in phase 2.
-  Retention 30 days by default, keeping each active relay's latest. Restore stays on the relay's admin UI. A restore on
+- Politburo implements archive history, configurable 30-day retention and audited despot-only downloads. Pruning keeps
+  each active relay's latest. Hardware integration still needs the relay uploader and a restore rehearsal.
+  Restore stays on the relay's admin UI. A restore on
   new hardware reuses the archived credentials; keeping the old unit off the network is the operator's responsibility.
 - Paste-ready commissioning commands verified on a disposable VM and one relay. Operating manual for site staff,
   the despot and the host team. [Deployment plan](deployment.md)

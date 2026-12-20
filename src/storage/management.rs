@@ -23,6 +23,7 @@ use subtle::ConstantTimeEq;
 use super::*;
 
 mod artifacts;
+mod backups;
 mod enrollment;
 mod policy;
 mod relay_limits;

@@ -28,8 +28,10 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001_initial.sql"),
     include_str!("../migrations/002_managed.sql"),
     include_str!("../migrations/003_delivery.sql"),
+    include_str!("../migrations/004_backups.sql"),
 ];
 const DAY_MS: i64 = 86_400_000;
+pub const DEFAULT_BACKUP_RETENTION_DAYS: u32 = 30;
 
 #[derive(Clone)]
 pub struct Storage(mpsc::Sender<Job>);
@@ -37,18 +39,34 @@ type Job = Box<dyn for<'a> FnOnce(&'a mut Database) -> Pin<Box<dyn Future<Output
 
 impl Storage {
     pub async fn open(state_dir: &Path, daily: bool) -> Result<(Self, tokio::task::JoinHandle<()>)> {
+        Self::open_configured(state_dir, daily.then_some(DEFAULT_BACKUP_RETENTION_DAYS)).await
+    }
+
+    pub async fn open_configured(
+        state_dir: &Path,
+        backup_days: Option<u32>,
+    ) -> Result<(Self, tokio::task::JoinHandle<()>)> {
         let mut db = Database::open(state_dir).await?;
         let (sender, mut receiver) = mpsc::channel::<Job>(32);
         let task = tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(60));
+            let mut prune = tokio::time::interval(Duration::from_secs(3600));
+            prune.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut last_snapshot = None;
             loop {
                 tokio::select! {
-                    _ = tick.tick(), if daily => {
+                    _ = tick.tick(), if backup_days.is_some() => {
                         match db.daily_snapshot(last_snapshot).await {
                             Ok(day) => last_snapshot = Some(day),
                             Err(Error::NotBootstrapped) => {},
                             Err(error) => tracing::error!(%error, "daily snapshot failed"),
+                        }
+                    }
+                    _ = prune.tick(), if backup_days.is_some() => {
+                        if let Some(days) = backup_days
+                            && let Err(error) = db.prune_backups_now(days).await
+                        {
+                            tracing::error!(%error, "backup retention failed");
                         }
                     }
                     job = receiver.recv() => match job {
@@ -549,6 +567,10 @@ impl Database {
             tracing::info!(day, "daily database snapshot published");
         }
         Ok(day)
+    }
+
+    async fn prune_backups_now(&self, days: u32) -> Result<()> {
+        self.prune_backups(now_ms()?, days).await
     }
 }
 

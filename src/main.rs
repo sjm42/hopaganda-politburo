@@ -66,10 +66,16 @@ enum Admin {
 #[serde(deny_unknown_fields)]
 struct Config {
     state_dir: PathBuf,
+    #[serde(default = "backup_retention_days")]
+    backup_retention_days: u32,
     operator: tls::Listener,
     device: tls::Listener,
     mqtt: mqtt::Broker,
     broker_control: broker::Control,
+}
+
+fn backup_retention_days() -> u32 {
+    storage::DEFAULT_BACKUP_RETENTION_DAYS
 }
 
 #[tokio::main]
@@ -147,7 +153,7 @@ async fn serve(config: Config) -> Result<()> {
     let central = config.mqtt.central_account()?;
     let broker_access = config.mqtt.device_access(config.broker_control.relay_uri.clone())?;
     let (callback, management) = config.broker_control.open().await?;
-    let (storage, mut owner) = Storage::open(&config.state_dir, true)
+    let (storage, mut owner) = Storage::open_configured(&config.state_dir, Some(config.backup_retention_days))
         .await
         .context("open Politburo storage")?;
     let hash = storage

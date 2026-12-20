@@ -7,7 +7,7 @@ control endpoints private. [Service design](service.md) · [Paste-ready Debian r
 
 The Linux service implements the device interface, managed MQTT topics and broker callbacks. Use the
 [Debian runbook](install-debian.md#build-and-set-up-politburo) for installation and recovery. Hardware managed
-mode and archive retention are follow-on work.
+mode still requires the coordinated firmware rollout.
 
 ## Network and installation
 
@@ -75,6 +75,11 @@ capture is consistent, upload retries survive interrupted connections and a rela
 multiply archive copies, and a backup cannot be uploaded under another relay's ID. Restrict archive files to the
 service and authorized host operators, and downloads to the despot interface. Keep a recovery copy available
 independently of Politburo under ordinary infrastructure backup controls.
+
+The private relay page lists backups and offers audited downloads for the despot. Configure
+`backup_retention_days` in Politburo's TOML. It defaults to 30 days and always preserves the latest backup
+for an active relay. Preserve the archive directory separately from Turso snapshots. Restore an archive through
+the relay's local admin UI.
 
 ## Local and host recovery
 

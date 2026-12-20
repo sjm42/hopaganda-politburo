@@ -17,6 +17,8 @@ Open **Fleet** for relay presence, firmware, stream delivery and pairing counts.
 intervals marks a relay missing.
 Expand approved displays in **Fleet**, or open a relay, to see check-in, power, settings adoption and content evidence.
 Firmware rollout shows the assigned and reported digests and flags invalid packages or relay rollback.
+The relay page lists and downloads private backup archives. Retention defaults to 30 days and keeps the latest
+archive for each active relay. Restore stays on the relay's local admin UI. [Backup operation](docs/service.md#relay-backup-archive)
 Relay policy errors identify the affected field and keep the draft open for correction. Politburo queues configs
 after they pass the shared relay validator.
 

@@ -1,7 +1,7 @@
 use axum::{
     Form, Router,
     extract::{DefaultBodyLimit, Multipart, Path, State},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
 };
@@ -42,6 +42,7 @@ pub fn routes() -> Router<Operator> {
             get(relay_page).merge(post(settings).layer(DefaultBodyLimit::max(80 * 1024))),
         )
         .route("/manage/relays/{id}/displays/{display}", post(pairing))
+        .route("/manage/relays/{id}/backups/{archive}/download", post(download_backup))
         .route("/manage/relays/{id}/revoke", post(revoke))
         .route("/manage/relays/{id}/unfence", post(unfence))
         .route(
@@ -158,7 +159,7 @@ async fn render_relay(
     checked: &Session,
     issue: Option<(&str, &str)>,
 ) -> Result<Html<String>> {
-    let (mut policy, displays, files, mut status, delivery, entries, default_content) = app
+    let (mut policy, displays, files, mut status, delivery, entries, default_content, backups) = app
         .storage
         .call(move |db| {
             Box::pin(async move {
@@ -172,6 +173,7 @@ async fn render_relay(
                     delivery,
                     db.content_entries().await?,
                     db.default_content(id).await?,
+                    db.backup_rows(id).await?,
                 ))
             })
         })
@@ -232,6 +234,7 @@ async fn render_relay(
     context.insert("files", &files);
     context.insert("content_entries", &entries);
     context.insert("default_content", &default_content);
+    context.insert("backups", &backups);
     context.insert("delivery", &delivery);
     context.insert("relay_content_revision", &delivery.current_content);
     context.insert("rollout", &rollout);
@@ -255,6 +258,24 @@ async fn render_relay(
     }
     context.insert("status", &status);
     Ok(Html(app.templates.render("relay.html", &context)?))
+}
+
+async fn download_backup(
+    State(app): State<Operator>,
+    Path((relay, archive)): Path<(DeviceId, i64)>,
+    headers: HeaderMap,
+    Form(form): Form<Change>,
+) -> Result<Response> {
+    verify(&app, &headers, &form.csrf)?;
+    let filename = HeaderValue::from_str(&format!("attachment; filename=\"relay-{relay}-backup-{archive}.json\""))
+        .map_err(|_| Error::Invalid("invalid archive filename"))?;
+    let bytes = app
+        .storage
+        .call(move |db| Box::pin(db.download_backup(relay, archive)))
+        .await?;
+    let mut response = ([(header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response();
+    response.headers_mut().insert(header::CONTENT_DISPOSITION, filename);
+    Ok(response)
 }
 
 #[derive(Deserialize)]

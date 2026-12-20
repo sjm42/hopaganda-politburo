@@ -633,6 +633,204 @@ async fn pairings_publish_independently_and_fenced_relay_stops() {
 }
 
 #[tokio::test]
+async fn backup_migration_preserves_the_pre_history_archive() {
+    let temp = tempdir().unwrap();
+    let dir = temp.path();
+    let path = dir.join("politburo.db");
+    let bytes = serde_json::to_vec(&serde_json::json!({
+        "state": {"device": RELAY_A, "schema": 1, "firmware": "fictional-previous"},
+    }))
+    .unwrap();
+    let sha = Sha256::digest(&bytes);
+    let digest = hex::encode(sha);
+    crate::files::durable_blob(dir, "backups", &digest, &bytes).unwrap();
+    {
+        let db = turso::Builder::new_local(path.to_str().unwrap()).build().await.unwrap();
+        let conn = db.connect().unwrap();
+        for migration in [
+            include_str!("../../migrations/001_initial.sql"),
+            include_str!("../../migrations/002_managed.sql"),
+            include_str!("../../migrations/003_delivery.sql"),
+        ] {
+            conn.execute_batch(migration).await.unwrap();
+        }
+        conn.pragma_update("user_version", 3).await.unwrap();
+        conn.execute("INSERT INTO relays(id) VALUES (?1)", [RELAY_A.to_string()])
+            .await
+            .unwrap();
+        conn.execute(
+            "INSERT INTO latest_backup VALUES (?1,?2,?3,?4)",
+            turso::params![RELAY_A.to_string(), digest, bytes.len() as i64, 42],
+        )
+        .await
+        .unwrap();
+    }
+
+    let (store, _) = Storage::open(dir, false).await.unwrap();
+    let rows = store.call(|db| Box::pin(db.backup_rows(RELAY_A))).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].stored_ms, 42);
+    assert_eq!(rows[0].firmware, None);
+    let id = rows[0].id;
+    assert_eq!(
+        store
+            .call(move |db| Box::pin(db.download_backup(RELAY_A, id)))
+            .await
+            .unwrap(),
+        bytes
+    );
+    let metadata =
+        crate::files::archive_metadata(RELAY_A, &bytes, &format!("sha-256=:{}:", STANDARD.encode(sha))).unwrap();
+    assert!(
+        !store
+            .call(move |db| Box::pin(db.write_backup(RELAY_A, metadata, bytes)))
+            .await
+            .unwrap()
+    );
+    let filled = store.call(|db| Box::pin(db.backup_rows(RELAY_A))).await.unwrap();
+    assert_eq!(filled[0].id, id);
+    assert_eq!(filled[0].firmware.as_deref(), Some("fictional-previous"));
+}
+
+#[tokio::test]
+async fn backup_history_is_private_audited_and_pruned_except_active_latest() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempdir().unwrap();
+    let (store, _) = Storage::open(temp.path(), false).await.unwrap();
+    let broker = broker_access();
+    let api = Api::new(store.clone(), broker.clone()).router();
+    let relay_a = enrolled(&store, &api, &broker, RELAY_A, 31).await;
+    let relay_b = enrolled(&store, &api, &broker, RELAY_B, 32).await;
+    let upload = async |credentials: &Credentials, version, marker| {
+        let archive = serde_json::to_vec(&serde_json::json!({
+            "state": {"device": credentials.relay, "schema": 1, "firmware": version, "fictional_private": marker},
+        }))
+        .unwrap();
+        let digest = Sha256::digest(&archive);
+        let response = request(
+            &api,
+            "PUT",
+            "/device/v1/backup",
+            &[
+                ("authorization", &bearer(&credentials.device_token)),
+                ("content-type", "application/octet-stream"),
+                ("content-digest", &format!("sha-256=:{}:", STANDARD.encode(digest))),
+            ],
+            archive.clone(),
+        )
+        .await;
+        (
+            response.status(),
+            archive,
+            temp.path().join("backups").join(hex::encode(digest)),
+        )
+    };
+    let (status, archived, old_file) = upload(&relay_a, "fixture-1.0", "fictional older secret").await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, _, newest_file) = upload(&relay_a, "fixture-1.1", "fictional newer secret").await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(
+        upload(&relay_a, "fixture-1.1", "fictional newer secret").await.0,
+        StatusCode::OK
+    );
+    let (status, _, revoked_file) = upload(&relay_b, "fixture-1.0", "fictional second relay secret").await;
+    assert_eq!(status, StatusCode::CREATED);
+    let history = store.call(|db| Box::pin(db.backup_rows(RELAY_A))).await.unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].firmware.as_deref(), Some("fixture-1.1"));
+    let old_id = history[1].id;
+    assert_eq!(
+        std::fs::metadata(&old_file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        std::fs::metadata(old_file.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+
+    let gui = operator(&store);
+    let (cookie, csrf) = session(&gui).await;
+    let headers = [
+        ("cookie", cookie.as_str()),
+        ("content-type", "application/x-www-form-urlencoded"),
+    ];
+    let page = request(&gui, "GET", &format!("/manage/relays/{RELAY_A}"), &headers[..1], "").await;
+    let html = String::from_utf8(body(page).await).unwrap();
+    assert!(html.contains("fixture-1.0") && html.contains("fixture-1.1"));
+    assert!(!html.contains("fictional older secret") && !html.contains("fictional newer secret"));
+
+    let path = format!("/manage/relays/{RELAY_A}/backups/{old_id}/download");
+    let wrong = format!("/manage/relays/{RELAY_B}/backups/{old_id}/download");
+    let form = format!("csrf={csrf}");
+    for (app, path, headers, data, status) in [
+        (
+            &gui,
+            path.as_str(),
+            &headers[1..],
+            form.as_str(),
+            StatusCode::UNAUTHORIZED,
+        ),
+        (&gui, path.as_str(), &headers[..], "csrf=wrong", StatusCode::FORBIDDEN),
+        (&gui, wrong.as_str(), &headers[..], form.as_str(), StatusCode::NOT_FOUND),
+        (&api, path.as_str(), &headers[..], form.as_str(), StatusCode::NOT_FOUND),
+    ] {
+        assert_eq!(
+            request(app, "POST", path, headers, data.to_owned()).await.status(),
+            status
+        );
+    }
+    let download = request(&gui, "POST", &path, &headers, form).await;
+    assert_eq!(download.status(), StatusCode::OK);
+    assert_eq!(download.headers()["cache-control"], "no-store");
+    assert_eq!(download.headers()["content-type"], "application/octet-stream");
+    assert!(
+        download.headers()["content-disposition"]
+            .to_str()
+            .unwrap()
+            .starts_with("attachment;")
+    );
+    assert_eq!(body(download).await, archived);
+    assert_eq!(store.call(|db| Box::pin(db.backup_download_count())).await.unwrap(), 1);
+
+    store
+        .call(|db| {
+            Box::pin(async move {
+                db.revoke(RELAY_B, &RELAY_B.to_string(), "Fictional retirement".into())
+                    .await
+            })
+        })
+        .await
+        .unwrap();
+    let now = crate::storage::now_ms().unwrap();
+    store
+        .call(move |db| Box::pin(db.prune_backups(now + 2 * 86_400_000, 7)))
+        .await
+        .unwrap();
+    assert!(old_file.exists() && revoked_file.exists());
+    store
+        .call(move |db| Box::pin(db.prune_backups(now + 8 * 86_400_000, 7)))
+        .await
+        .unwrap();
+    assert!(!old_file.exists() && !revoked_file.exists() && newest_file.exists());
+    assert_eq!(
+        store.call(|db| Box::pin(db.backup_rows(RELAY_A))).await.unwrap().len(),
+        1
+    );
+    assert!(
+        store
+            .call(|db| Box::pin(db.backup_rows(RELAY_B)))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
 async fn backup_size_digest_identity_and_idempotence() {
     let temp = tempdir().unwrap();
     let (store, _) = Storage::open(temp.path(), false).await.unwrap();

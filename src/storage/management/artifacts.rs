@@ -1,34 +1,6 @@
 use super::*;
 
 impl Database {
-    pub async fn write_backup(&self, id: DeviceId, digest: String, bytes: Vec<u8>) -> Result<bool> {
-        let relay = id.to_string();
-        let latest = first(
-            &self.connection,
-            "SELECT digest FROM latest_backup WHERE relay_id=?1",
-            [&*relay],
-        )
-        .await?
-        .map(|row| row.get::<String>(0))
-        .transpose()?;
-        let size = i64::try_from(bytes.len())?;
-        let state = self.state_dir.clone();
-        let disk_digest = digest.clone();
-        tokio::task::spawn_blocking(move || crate::files::durable_blob(&state, "backups", &disk_digest, &bytes))
-            .await??;
-        if latest.as_deref() == Some(&digest) {
-            return Ok(false);
-        }
-        self.connection
-            .execute(
-                "INSERT INTO latest_backup VALUES (?1, ?2, ?3, ?4) ON CONFLICT(relay_id)
-             DO UPDATE SET digest=excluded.digest,size=excluded.size,stored_ms=excluded.stored_ms",
-                params![relay, digest, size, now_ms()?],
-            )
-            .await?;
-        Ok(true)
-    }
-
     pub async fn store_firmware(&self, bytes: Vec<u8>) -> Result<crate::files::Firmware> {
         let state = self.state_dir.clone();
         let meta = tokio::task::spawn_blocking(move || {

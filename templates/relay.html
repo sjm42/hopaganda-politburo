@@ -12,6 +12,7 @@
         <a href="#rollout">Firmware rollout</a>
         <a href="#pairings">Pairings</a>
         <a href="#display-status">Display status</a>
+        <a href="#backups">Backups</a>
         <a href="#observations">Observations</a>
         <a href="#recovery">Recovery</a>
       </nav>
@@ -216,6 +217,29 @@
   <section class="panel" id="display-status" aria-labelledby="display-status-title">
     <h2 id="display-status-title">Approved display status</h2>
     {% include "display-status.html" %}
+  </section>
+
+  <section class="panel" id="backups" aria-labelledby="backups-title">
+    <h2 id="backups-title">Relay backups</h2>
+    {% if backups %}
+      <p class="hint">Restore an archive through the relay's local admin UI.</p>
+      <ul class="records">
+        {% for backup in backups %}
+        <li class="row">
+          <div>
+            <time data-utc-ms="{{ backup.stored_ms }}">{{ backup.stored_ms }} UTC ms</time>
+            <small>{{ backup.size }} bytes · Firmware {{ backup.firmware | default(value="Unknown") }}</small>
+          </div>
+          <form method="post" action="/manage/relays/{{ id }}/backups/{{ backup.id }}/download">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button type="submit">Download archive</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="hint">No backups received.</p>
+    {% endif %}
   </section>
 
   <section class="panel" id="observations" aria-labelledby="observations-title">

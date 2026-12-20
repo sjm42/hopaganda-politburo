@@ -308,8 +308,13 @@ against the authenticated relay and treat repeat uploads of the same digest as t
 only after durable storage. Store the original bytes and record the archive version, digest and timestamp.
 Keep collection and retry status visible to the despot.
 
-Archive uploads and digest deduplication are implemented. The planned Phase 4 retention defaults to 30 days and
-keeps the latest usable archive for each active relay. Archive download and pruning also belong to Phase 4.
+The relay page lists archive size, upload date and firmware from the archive metadata. Legacy entries without
+recorded firmware show an unknown version until the same archive is uploaded again. Archive downloads require
+the despot session and a CSRF token. Every download records the archive ID and relay in the audit log.
+
+Set `backup_retention_days` in Politburo's TOML to override the 30-day default. Politburo checks retention at
+startup and hourly, keeping the latest archive of every active relay. Zero days keeps only those latest
+archives. The retention job also removes unindexed backup files older than the cutoff.
 
 Device HTTPS credentials permit upload for their own relay. Archive download and retirement are despot operations
 on the private UI. Restore stays on the relay's local admin UI, including replacement-hardware restore. Keep a

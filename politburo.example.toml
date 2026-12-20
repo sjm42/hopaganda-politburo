@@ -1,4 +1,5 @@
 state_dir = "/var/lib/politburo"
+backup_retention_days = 30
 
 [operator]
 bind = "127.0.0.1:8443"

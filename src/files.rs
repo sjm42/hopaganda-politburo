@@ -56,7 +56,13 @@ pub fn firmware_info(bytes: &[u8]) -> Result<Firmware> {
     })
 }
 
-pub fn archive_digest(id: DeviceId, bytes: &[u8], header: &str) -> Result<String> {
+pub struct ArchiveMetadata {
+    pub digest: String,
+    pub firmware: Option<String>,
+    pub schema: Option<u16>,
+}
+
+pub fn archive_metadata(id: DeviceId, bytes: &[u8], header: &str) -> Result<ArchiveMetadata> {
     if bytes.len() > MAX_ARCHIVE_BYTES {
         return Err(hopaganda_proto::Error::TooLarge.into());
     }
@@ -74,16 +80,32 @@ pub fn archive_digest(id: DeviceId, bytes: &[u8], header: &str) -> Result<String
     }
     let archive: hopaganda_proto::json::Strict =
         serde_json::from_slice(bytes).map_err(|_| Error::Invalid("backup is not a JSON archive"))?;
-    let device = archive
+    let state = archive
         .0
         .get("state")
-        .and_then(|s| s.get("device"))
+        .and_then(serde_json::Value::as_object)
+        .ok_or(Error::Invalid("backup has no state.device"))?;
+    let device = state
+        .get("device")
         .and_then(serde_json::Value::as_str)
         .ok_or(Error::Invalid("backup has no state.device"))?;
     if device != id.to_string() {
         return Err(Error::IdentityMismatch);
     }
-    Ok(hex::encode(actual))
+    let firmware = state
+        .get("firmware")
+        .and_then(serde_json::Value::as_str)
+        .filter(|text| !text.is_empty() && text.len() <= 32 && !text.chars().any(char::is_control))
+        .map(str::to_owned);
+    let schema = state
+        .get("schema")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|num| u16::try_from(num).ok());
+    Ok(ArchiveMetadata {
+        digest: hex::encode(actual),
+        firmware,
+        schema,
+    })
 }
 
 pub fn fingerprint(path: &str) -> Result<Fingerprint> {

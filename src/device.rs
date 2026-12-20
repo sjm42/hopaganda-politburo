@@ -294,12 +294,12 @@ async fn backup(State(api): State<Api>, request: Request) -> DeviceResult<Status
         .ok_or(Error::Invalid("missing Content-Digest"))?
         .to_owned();
     let bytes = bounded(request, managed::MAX_ARCHIVE_BYTES, "application/octet-stream").await?;
-    let fingerprint = files::archive_digest(initial, &bytes, &header)?;
+    let metadata = files::archive_metadata(initial, &bytes, &header)?;
     let created = api
         .store
         .call(move |db| {
             Box::pin(with_device(db, token, async move |db, relay| {
-                db.write_backup(relay, fingerprint, bytes.to_vec()).await
+                db.write_backup(relay, metadata, bytes.to_vec()).await
             }))
         })
         .await?;
