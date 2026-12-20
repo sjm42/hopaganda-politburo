@@ -28,6 +28,11 @@ body {
   margin-inline: auto;
 }
 
+.app:has(.status-table),
+.app:has(.editor-columns) {
+  max-width: 1320px;
+}
+
 .masthead,
 .row,
 .actions,
@@ -202,6 +207,17 @@ a:hover {
 
 .fields {
   grid-template-columns: repeat(auto-fit, minmax(min(225px, 100%), 1fr));
+}
+
+@media (min-width: 1100px) {
+  .editor-columns {
+    grid-template-columns: minmax(345px, 1fr) minmax(0, 850px);
+  }
+
+  .preview-panel {
+    position: sticky;
+    top: 16px;
+  }
 }
 
 .wide-fields {
@@ -501,10 +517,13 @@ small {
 }
 
 .content-preview {
+  display: block;
   width: 100%;
+  max-width: 800px;
   height: auto;
   border: 1px solid var(--border);
-  image-rendering: pixelated;
+  border-radius: 6px;
+  background: white;
 }
 
 [data-result]:not(:empty) {
@@ -549,6 +568,11 @@ small {
   width: 100%;
   border-collapse: collapse;
   text-align: left;
+  overflow-wrap: normal;
+}
+
+.status-table .device-id {
+  white-space: nowrap;
 }
 
 .status-table th,
@@ -558,25 +582,58 @@ small {
   vertical-align: top;
 }
 
-.status-table tr:last-child > * {
+.fleet-relay > tr:first-child > * {
+  padding-bottom: 4px;
   border-bottom: 0;
+}
+
+.status-table tbody:last-child tr:last-child > * {
+  border-bottom: 0;
+}
+
+.fleet-details > td {
+  padding-top: 0;
+  overflow-wrap: anywhere;
+}
+
+.fleet-section + .fleet-section {
+  margin-top: 4px;
+}
+
+.fleet-section summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.fleet-section[open] {
+  margin-bottom: 12px;
+}
+
+.fleet-section .firmware-rollout,
+.fleet-section .records {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(19rem, 100%), 1fr));
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.fleet-section .firmware-rollout > section,
+.fleet-section .records > li {
+  min-width: 0;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.fleet-section .firmware-rollout h3,
+.fleet-section .records h3 {
+  margin: 0;
+  font-size: 1rem;
 }
 
 .status-table .badge {
   white-space: nowrap;
-}
-
-.fleet-displays {
-  margin-top: 6px;
-}
-
-.fleet-displays[open] {
-  min-width: 16rem;
-}
-
-.fleet-displays summary {
-  cursor: pointer;
-  font-weight: 650;
 }
 
 .display-readings {

@@ -157,6 +157,10 @@ Build from the Politburo checkout with `hopaganda-proto`, `hopaganda-render` and
 beside it. Use stable Rust, a C compiler, CMake, Clang and libclang. The dependency list under the broker build
 also covers these build tools. Keep the Cargo lockfile for reproducible registry dependency versions.
 
+Previews compile the company logo into the binary, as the relay firmware does. Before building, copy the same
+private logo the relays use to `../hopaganda-render/branding/company-logo.png`, or set `HOPAGANDA_LOGO` to its
+path. Without it, previews omit the logo that displays show. Git ignores the branding directory.
+
 ```bash
 cargo build --release --locked
 cargo test --locked --offline

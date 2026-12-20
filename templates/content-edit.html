@@ -3,7 +3,7 @@
 {% block scripts %}<script src="/assets/content.js" defer></script>{% endblock scripts %}
 {% block content %}
   <header class="page-heading"><h1>{% if id %}Edit{% else %}Create{% endif %} content</h1></header>
-  <div class="columns">
+  <div class="columns editor-columns">
     <section class="panel" aria-label="Content editor">
       <form data-content-editor data-id="{{ id | default(value="") }}" data-max-pairs="{{ max_pairs }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -30,7 +30,7 @@
         <noscript><p>Enable JavaScript to edit and preview content.</p></noscript>
       </form>
     </section>
-    <section class="panel" aria-labelledby="preview-title">
+    <section class="panel preview-panel" aria-labelledby="preview-title">
       <h2 id="preview-title">E1002 preview</h2>
       <p class="hint" data-preview-note>Preview the current draft before saving.</p>
       <img class="content-preview" data-preview-image alt="Rendered E1002 content" hidden>

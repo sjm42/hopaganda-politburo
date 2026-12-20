@@ -18,8 +18,8 @@
         <th scope="col">Last relay status</th><th scope="col">Firmware and build</th>
         <th scope="col">Delivery</th><th scope="col">Displays</th>
       </tr></thead>
-      <tbody>
         {% for row in group.rows %}
+      <tbody class="fleet-relay">
         <tr>
           <th scope="row">
             <a class="device-id" href="/manage/relays/{{ row.relay.relay }}">{{ row.relay.relay }}</a>
@@ -48,12 +48,6 @@
             {% else %}
               {{ row.relay.firmware }}<small>Build {{ row.relay.build | default(value="Unknown") }} at enrollment</small>
             {% endif %}
-            <details class="fleet-displays">
-              <summary>Firmware rollout</summary>
-              {% set rollout = row.rollout %}
-              {% set rollout_relay = row.relay.relay %}
-              {% include "firmware-rollout.html" %}
-            </details>
           </td>
           <td>
             {% for stream in row.delivery.streams %}
@@ -65,18 +59,29 @@
           <td>
             {% if row.status %}{{ row.status.displays }} reported{% else %}Unknown{% endif %}
             <small>{{ row.pending }} pending</small>
-            {% if row.displays %}
-              <details class="fleet-displays">
-                <summary>{{ row.displays | length }} approved · View status</summary>
-                {% set display_rows = row.displays %}
-                {% set relay_content_revision = row.delivery.current_content %}
-                {% include "display-status.html" %}
-              </details>
-            {% else %}<small>0 approved</small>{% endif %}
+            <small>{{ row.displays | length }} approved</small>
           </td>
         </tr>
-        {% endfor %}
+        <tr class="fleet-details">
+          <td colspan="7">
+            <details class="fleet-section">
+              <summary>Firmware rollout</summary>
+              {% set rollout = row.rollout %}
+              {% set rollout_relay = row.relay.relay %}
+              {% include "firmware-rollout.html" %}
+            </details>
+            {% if row.displays %}
+            <details class="fleet-section">
+              <summary>Display status · {{ row.displays | length }} approved</summary>
+              {% set display_rows = row.displays %}
+              {% set relay_content_revision = row.delivery.current_content %}
+              {% include "display-status.html" %}
+            </details>
+            {% endif %}
+          </td>
+        </tr>
       </tbody>
+        {% endfor %}
     </table>
     </div>
     {% else %}
