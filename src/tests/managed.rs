@@ -1053,6 +1053,20 @@ async fn display_status_preserves_application_and_checks_identity_and_revision()
     let broker = broker_access();
     let api = Api::new(store.clone(), broker.clone()).router();
     enrolled(&store, &api, &broker, RELAY_A, 27).await;
+    let (image, package) = store
+        .call(|db| {
+            Box::pin(async move {
+                let image = db.store_firmware(relay_file()).await?;
+                let package = db.store_firmware(display_file("1.2.3")).await?;
+                let mut policy = db.relay_policy(RELAY_A).await?;
+                policy.relay_settings.relay_firmware = Some(crate::files::package(&image.digest, image.size)?);
+                policy.relay_settings.display_firmware = Some(crate::files::package(&package.digest, package.size)?);
+                db.set_policy(RELAY_A, policy).await?;
+                Ok((image, package))
+            })
+        })
+        .await
+        .unwrap();
     store
         .call(|db| Box::pin(db.decide_pairing(RELAY_A, DISPLAY, true, "workshop".into())))
         .await
@@ -1069,6 +1083,14 @@ async fn display_status_preserves_application_and_checks_identity_and_revision()
     )
     .unwrap();
     relay.content_revision = Some(current);
+    relay.relay_firmware = Some(managed::PackageStatus {
+        sha256: crate::files::fingerprint(&image.digest).unwrap(),
+        state: managed::PackageState::RolledBack,
+    });
+    relay.display_firmware = Some(managed::PackageStatus {
+        sha256: managed::Fingerprint([21; 32]),
+        state: managed::PackageState::Invalid,
+    });
     assert!(
         mqtt::ingest(&store, &message("status", managed::encode(&relay).unwrap(), true))
             .await
@@ -1136,6 +1158,14 @@ async fn display_status_preserves_application_and_checks_identity_and_revision()
         assert_eq!(response.status(), StatusCode::OK);
         let html = String::from_utf8(body(response).await).unwrap();
         for expected in [
+            "Rolled back</span>".into(),
+            "Invalid</span>".into(),
+            "Matches current assignment".into(),
+            "Different digest from current assignment".into(),
+            image.digest.clone(),
+            package.digest.clone(),
+            "Matches assigned package".into(),
+            "Assign another file".into(),
             "data-utc-ms=\"61\"".into(),
             "3710 mV".into(),
             "charging".into(),

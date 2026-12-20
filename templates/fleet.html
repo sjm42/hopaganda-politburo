@@ -44,6 +44,12 @@
             {% else %}
               {{ row.relay.firmware }}<small>Build {{ row.relay.build | default(value="Unknown") }} at enrollment</small>
             {% endif %}
+            <details class="fleet-displays">
+              <summary>Firmware rollout</summary>
+              {% set rollout = row.rollout %}
+              {% set rollout_relay = row.relay.relay %}
+              {% include "firmware-rollout.html" %}
+            </details>
           </td>
           <td>
             {% for stream in row.delivery.streams %}

@@ -9,6 +9,7 @@
         <a href="#default-content">Default content</a>
         <a href="#delivery">Delivery</a>
         <a href="#policy">Policy</a>
+        <a href="#rollout">Firmware rollout</a>
         <a href="#pairings">Pairings</a>
         <a href="#display-status">Display status</a>
         <a href="#observations">Observations</a>
@@ -85,6 +86,11 @@
   {% if no_personal %}
   <p class="notice">Displays have no WPA-Personal profile for maintenance Wi-Fi.</p>
   {% endif %}
+
+  <section class="panel" id="rollout" aria-labelledby="rollout-title">
+    <h2 id="rollout-title">Firmware rollout</h2>
+    {% include "firmware-rollout.html" %}
+  </section>
 
   <section class="panel" id="policy" aria-labelledby="policy-title">
     <h2 id="policy-title">Relay policy</h2>

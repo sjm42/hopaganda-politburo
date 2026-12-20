@@ -1,0 +1,29 @@
+<div class="stack firmware-rollout">
+  {% for item in rollout %}
+  <section aria-label="{{ item.label }}">
+    <h3>{{ item.label }}</h3>
+    <dl class="display-readings">
+      <dt>Assigned</dt>
+      <dd>{% if item.assigned %}
+        {% if item.file %}{{ item.file.model }} · {{ item.file.version }}{% else %}Unknown version{% endif %}
+        <small><code>{{ item.assigned.sha256 }}</code></small>
+        {% else %}None{% endif %}
+      </dd>
+      <dt>Reported</dt>
+      <dd>{% if item.reported %}
+        {% if item.reported.state == "rolled_back" %}<span class="badge danger">Rolled back</span>
+        {% elif item.reported.state == "invalid" %}<span class="badge danger">Invalid</span>
+        {% else %}<span class="badge kind">{{ item.reported.state }}</span>{% endif %}
+        <small><code>{{ item.reported.sha256 }}</code></small>
+        {% if item.assigned %}
+          <small>{% if item.matches_assignment %}Matches current assignment{% else %}Different digest from current assignment{% endif %}</small>
+        {% endif %}
+        {% else %}Unknown{% endif %}
+      </dd>
+    </dl>
+    {% if item.reported and (item.reported.state == "invalid" or item.reported.state == "rolled_back") %}
+      <p><a href="/manage/relays/{{ rollout_relay }}#policy-{{ item.field }}">Assign another file</a></p>
+    {% endif %}
+  </section>
+  {% endfor %}
+</div>

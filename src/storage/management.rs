@@ -31,7 +31,7 @@ mod revocation;
 
 pub use enrollment::{Collection, ImportChoices, MqttIdentity, digest};
 pub use policy::{HOSTNAME_HELP, Policy, field_error};
-pub use reports::approved_display_status;
+pub use reports::{approved_display_status, firmware_rollout};
 pub use revocation::Kick;
 
 pub(super) use enrollment::Enrollments;

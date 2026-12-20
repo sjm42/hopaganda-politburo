@@ -1,6 +1,9 @@
 use super::policy::PendingPairing;
 use super::*;
-use hopaganda_proto::managed::{Accepted, ConfigReported, DisplayStatus, Refused, RelayStatus, WifiSource};
+use crate::files::Firmware;
+use hopaganda_proto::managed::{
+    Accepted, ConfigReported, DisplayStatus, FirmwarePackage, PackageStatus, Refused, RelayStatus, WifiSource,
+};
 use serde_json::Value;
 
 #[derive(Serialize)]
@@ -12,6 +15,7 @@ pub struct FleetRow {
     delivery: Delivery,
     pending: usize,
     displays: Vec<DisplayRow>,
+    rollout: [Rollout; 2],
 }
 
 #[derive(Serialize)]
@@ -33,6 +37,61 @@ pub struct DisplayRow {
     adoption: Option<&'static str>,
     stored_current: Option<&'static str>,
     applied_current: Option<&'static str>,
+    package_version: Option<String>,
+    firmware_match: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+pub struct Rollout {
+    label: &'static str,
+    field: &'static str,
+    assigned: Option<FirmwarePackage>,
+    pub file: Option<Firmware>,
+    reported: Option<PackageStatus>,
+    matches_assignment: Option<bool>,
+}
+
+fn rollout(policy: &RelaySettings, status: Option<&RelayStatus>, files: &[Firmware]) -> [Rollout; 2] {
+    [
+        (
+            "Relay image",
+            "relay",
+            policy.relay_firmware,
+            status.and_then(|r| r.relay_firmware),
+        ),
+        (
+            "Display package",
+            "display",
+            policy.display_firmware,
+            status.and_then(|r| r.display_firmware),
+        ),
+    ]
+    .map(|(label, kind, assigned, reported)| {
+        let file = assigned.and_then(|package| {
+            let digest = hex::encode(package.sha256.0);
+            files
+                .iter()
+                .find(|file| file.kind == kind && file.digest == digest)
+                .cloned()
+        });
+        Rollout {
+            label,
+            field: if kind == "relay" {
+                "relay_firmware"
+            } else {
+                "display_firmware"
+            },
+            assigned,
+            file,
+            reported,
+            matches_assignment: assigned.zip(reported).map(|(a, r)| a.sha256 == r.sha256),
+        }
+    })
+}
+
+pub fn firmware_rollout(policy: &RelaySettings, observations: &[Value], files: &[Firmware]) -> Result<[Rollout; 2]> {
+    let status: Option<RelayStatus> = reported(observations, "status")?;
+    Ok(rollout(policy, status.as_ref(), files))
 }
 
 fn matches_current(current: Option<u64>, revision: Option<u64>) -> Option<&'static str> {
@@ -43,6 +102,7 @@ pub fn approved_display_status(
     pairings: &[PendingPairing],
     observations: &[Value],
     current: Option<u64>,
+    assigned_package: Option<&Firmware>,
 ) -> Result<Vec<DisplayRow>> {
     pairings
         .iter()
@@ -54,6 +114,15 @@ pub fn approved_display_status(
                 .map(|row| serde_json::from_value(row["payload"].clone()))
                 .transpose()?;
             let applied = observation.and_then(|row| row["applied"].as_u64());
+            let firmware_match = assigned_package.zip(report.as_ref()).map(|(file, report)| {
+                if file.model != report.model {
+                    "Different model"
+                } else if file.version == report.firmware {
+                    "Matches assigned package"
+                } else {
+                    "Different version"
+                }
+            });
             Ok(DisplayRow {
                 display: pairing.display,
                 name: pairing.name.clone(),
@@ -69,6 +138,8 @@ pub fn approved_display_status(
                 stored_current: matches_current(current, report.as_ref().and_then(|r| r.content.stored)),
                 applied_current: matches_current(current, applied),
                 applied_revision: applied,
+                package_version: assigned_package.map(|file| file.version.clone()),
+                firmware_match,
                 report,
             })
         })
@@ -97,11 +168,13 @@ fn reported<T: serde::de::DeserializeOwned>(rows: &[Value], topic: &str) -> Resu
 impl Database {
     pub async fn fleet(&self) -> Result<Vec<FleetRow>> {
         let now = u64::try_from(now_ms()?)?;
+        let files = self.firmware_rows().await?;
         let mut fleet = Vec::new();
         for relay in self.relay_rows().await? {
             let observations = self.observed_rows(relay.relay).await?;
             let status: Option<RelayStatus> = reported(&observations, "status")?;
-            let heartbeat = self.relay_policy(relay.relay).await?.relay_settings.heartbeat_s;
+            let settings = self.relay_policy(relay.relay).await?.relay_settings;
+            let heartbeat = settings.heartbeat_s;
             let freshness = status.as_ref().and_then(|report| report.observed_ms).map(|seen| {
                 if now.saturating_sub(seen) > u64::from(heartbeat) * 3_000 {
                     "Missing"
@@ -112,8 +185,15 @@ impl Database {
             let pairings = self.pairing_rows(relay.relay).await?;
             let pending = pairings.iter().filter(|pairing| pairing.decision == "pending").count();
             let delivery = self.delivery(relay.relay, &observations).await?;
+            let rollout = rollout(&settings, status.as_ref(), &files);
             fleet.push(FleetRow {
-                displays: approved_display_status(&pairings, &observations, delivery.current_content)?,
+                displays: approved_display_status(
+                    &pairings,
+                    &observations,
+                    delivery.current_content,
+                    rollout[1].file.as_ref(),
+                )?,
+                rollout,
                 delivery,
                 availability: observations.into_iter().find(|row| row["topic"] == "availability"),
                 relay,

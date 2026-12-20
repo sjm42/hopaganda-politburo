@@ -21,6 +21,7 @@ mod management;
 pub use management::Kick;
 pub use management::{
     Collection, HOSTNAME_HELP, ImportChoices, MqttIdentity, Policy, approved_display_status, digest, field_error,
+    firmware_rollout,
 };
 
 const MIGRATIONS: &[&str] = &[

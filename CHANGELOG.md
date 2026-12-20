@@ -4,6 +4,7 @@
 
 - Accept dotted and underscored relay hostnames and display names, with a firmware compatibility warning.
 - Check relay Wi-Fi, POSIX time zones and completed BLE display settings before publication.
+- Compare firmware assignments and reported digests on Fleet and relay pages, and show display version matches.
 
 - Add a fleet overview with relay mode, presence, firmware, delivery, display counts and missing status.
 - Show approved display check-in, power, settings adoption and current content evidence in Fleet and on relay pages.

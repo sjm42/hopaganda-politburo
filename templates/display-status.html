@@ -21,6 +21,10 @@
         <dt>Signal</dt><dd>
           {% if sign.report and sign.report.rssi_dbm is defined %}{{ sign.report.rssi_dbm }} dBm
           {% else %}Unknown{% endif %}</dd>
+        {% if sign.package_version %}
+        <dt>Assigned package</dt><dd>{{ sign.package_version }}</dd>
+        <dt>Firmware comparison</dt><dd>{{ sign.firmware_match | default(value="Unknown") }}</dd>
+        {% endif %}
         <dt>Settings</dt><dd>{{ sign.adoption | default(value="Unknown") }}</dd>
         <dt>Stored current content</dt><dd>{{ sign.stored_current | default(value="Unknown") }}
           {% if sign.report and sign.report.content.stored is defined %} · {{ sign.report.content.stored }}{% endif %}</dd>

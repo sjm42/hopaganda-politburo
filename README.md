@@ -16,6 +16,7 @@ settings or display-list refusals reported by the relay.
 Open **Fleet** for relay presence, firmware, stream delivery and pairing counts. Status older than three heartbeat
 intervals marks a relay missing.
 Expand approved displays in **Fleet**, or open a relay, to see check-in, power, settings adoption and content evidence.
+Firmware rollout shows the assigned and reported digests and flags invalid packages or relay rollback.
 Relay policy errors identify the affected field and keep the draft open for correction. Politburo queues configs
 after they pass the shared relay validator.
 

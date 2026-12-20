@@ -594,3 +594,11 @@ small {
 .display-readings dd {
   margin: 0;
 }
+
+.firmware-rollout code {
+  overflow-wrap: anywhere;
+}
+
+.firmware-rollout h3 {
+  margin-top: 8px;
+}

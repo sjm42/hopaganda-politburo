@@ -202,6 +202,8 @@ Approved display status shows check-in time, power, settings adoption and storag
 reported central revision. A later storage report preserves the last confirmed panel application.
 Relay policy saves report the invalid form field and validate the full MQTT record and inherited BLE settings before
 committing the update.
+Firmware rollout compares assigned and reported package digests on Fleet and relay pages. Approved displays show
+their reported version against the assigned package for their model.
 
 - Central relay settings (time zone, hostname, NTP server, OLED timeout, reporting intervals, Wi-Fi profiles, admin
   token hash, firmware assignment) and display policy (power mode, battery and USB check-in, jitter, refresh, admin

@@ -177,6 +177,7 @@ async fn render_relay(
         })
         .await?;
     let no_personal = hopaganda_proto::managed::display_profiles(&policy.relay_settings.wifi).is_empty();
+    let rollout = crate::storage::firmware_rollout(&policy.relay_settings, &status, &files)?;
     let mut context = view(checked);
     if let Some((field, message)) = issue {
         if let Some(display) = field.strip_prefix("display-name-") {
@@ -233,9 +234,16 @@ async fn render_relay(
     context.insert("default_content", &default_content);
     context.insert("delivery", &delivery);
     context.insert("relay_content_revision", &delivery.current_content);
+    context.insert("rollout", &rollout);
+    context.insert("rollout_relay", &id);
     context.insert(
         "display_rows",
-        &crate::storage::approved_display_status(&displays, &status, delivery.current_content)?,
+        &crate::storage::approved_display_status(
+            &displays,
+            &status,
+            delivery.current_content,
+            rollout[1].file.as_ref(),
+        )?,
     );
     context.insert(
         "availability",
