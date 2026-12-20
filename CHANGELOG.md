@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Support a loopback HTTP operator listener behind nginx. Browser session cookies remain Secure.
+- Show approved display check-in times in UTC with their age on the relay and fleet pages.
 
 - Default to device HTTPS on 63749, MQTT TLS on 62483 and operator HTTPS on 65317. Explicit configuration
   still takes precedence. Document the UFW rules and the cutover for enrolled relays.

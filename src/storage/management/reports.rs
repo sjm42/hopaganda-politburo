@@ -6,6 +6,7 @@ use hopaganda_proto::managed::{
     Accepted, ConfigReported, DisplayStatus, FirmwarePackage, PackageStatus, Refused, RelayStatus, WifiSource,
 };
 use serde_json::Value;
+use time::OffsetDateTime;
 
 #[derive(Serialize)]
 pub struct FleetGroup {
@@ -70,6 +71,7 @@ pub struct DisplayRow {
     model: String,
     firmware: String,
     report: Option<DisplayStatus>,
+    last_check_in: Option<CheckIn>,
     applied_revision: Option<u64>,
     adoption: Option<&'static str>,
     stored_current: Option<&'static str>,
@@ -78,6 +80,37 @@ pub struct DisplayRow {
     deadline_ms: Option<u64>,
     missing: bool,
     firmware_match: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct CheckIn {
+    datetime: String,
+    utc: String,
+    age: String,
+}
+
+fn check_in(observed_ms: u64, now_ms: u64) -> Option<CheckIn> {
+    let instant = OffsetDateTime::from_unix_timestamp(i64::try_from(observed_ms / 1000).ok()?).ok()?;
+    let date = instant.date();
+    let clock = format!("{:02}:{:02}:{:02}", instant.hour(), instant.minute(), instant.second());
+    let age = match now_ms.checked_sub(observed_ms).map(|ms| ms / 60_000) {
+        None => "Ahead of server time".to_owned(),
+        Some(0) => "Just now".to_owned(),
+        Some(minutes) => {
+            let (amount, unit) = match minutes {
+                1440.. => (minutes / 1440, "day"),
+                60.. => (minutes / 60, "hour"),
+                _ => (minutes, "minute"),
+            };
+            let plural = if amount == 1 { "" } else { "s" };
+            format!("{amount} {unit}{plural} ago")
+        }
+    };
+    Some(CheckIn {
+        datetime: format!("{date}T{clock}Z"),
+        utc: format!("{date} {clock} UTC"),
+        age,
+    })
 }
 
 #[derive(Serialize)]
@@ -176,6 +209,10 @@ pub fn approved_display_status(
                 name: pairing.name.clone(),
                 model: pairing.model.clone(),
                 firmware: pairing.firmware.clone(),
+                last_check_in: report
+                    .as_ref()
+                    .and_then(|report| report.observed_ms)
+                    .and_then(|observed| check_in(observed, now_ms)),
                 adoption: report.as_ref().map(|status| {
                     if status.settings.adopted() {
                         "Adopted"

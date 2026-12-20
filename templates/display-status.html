@@ -11,8 +11,8 @@
       </p>
       <dl class="display-readings">
         <dt>Last check-in</dt>
-        <dd>{% if sign.report and sign.report.observed_ms is defined %}
-          <time data-utc-ms="{{ sign.report.observed_ms }}">{{ sign.report.observed_ms }} UTC ms</time>
+        <dd>{% if sign.last_check_in %}
+          <time datetime="{{ sign.last_check_in.datetime }}">{{ sign.last_check_in.utc }}</time> · {{ sign.last_check_in.age }}
           {% else %}Unknown{% endif %}</dd>
         <dt>Check-in deadline</dt><dd>
           {% if sign.deadline_ms is number %}

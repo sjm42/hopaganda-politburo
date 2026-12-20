@@ -1707,7 +1707,7 @@ async fn display_status_preserves_application_and_checks_identity_and_revision()
     assert!(mqtt::ingest(&store, &first).await.unwrap());
     assert!(!mqtt::ingest(&store, &first).await.unwrap());
 
-    status.observed_ms = Some(61);
+    status.observed_ms = Some(61_000);
     status.content.stored = Some(current);
     status.content.applied = None;
     assert!(
@@ -1715,7 +1715,7 @@ async fn display_status_preserves_application_and_checks_identity_and_revision()
             .await
             .unwrap()
     );
-    status.observed_ms = Some(99);
+    status.observed_ms = Some(99_000);
     for (relay, display, revision) in [
         (RELAY_B, DISPLAY, current),
         (RELAY_A, SECOND, current),
@@ -1747,7 +1747,7 @@ async fn display_status_preserves_application_and_checks_identity_and_revision()
             package.digest.clone(),
             "Matches assigned package".into(),
             "Assign another file".into(),
-            "data-utc-ms=\"61\"".into(),
+            "<time datetime=\"1970-01-01T00:01:01Z\">1970-01-01 00:01:01 UTC</time>".into(),
             "3710 mV".into(),
             "charging".into(),
             "-63 dBm".into(),
@@ -1758,7 +1758,16 @@ async fn display_status_preserves_application_and_checks_identity_and_revision()
         ] {
             assert!(html.contains(&expected), "{path}: missing {expected}");
         }
-        assert!(!html.contains("data-utc-ms=\"99\""));
+        let check_in = html
+            .split_once("<dt>Last check-in</dt>")
+            .unwrap()
+            .1
+            .split("</dd>")
+            .next()
+            .unwrap();
+        assert!(check_in.contains(" days ago"));
+        assert!(!check_in.contains("UTC ms"));
+        assert!(!html.contains("1970-01-01T00:01:39Z"));
     }
 }
 
