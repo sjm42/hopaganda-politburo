@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use axum::Router;
 use hyper::server::conn::http1;
 use hyper_util::{
@@ -17,8 +17,10 @@ use hyper_util::{
 use rumqttc::{TlsConfiguration, Transport};
 use rustls::{ClientConfig, RootCertStore, ServerConfig, crypto::aws_lc_rs, pki_types::CertificateDer};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use tokio::{net::TcpListener, sync::Semaphore, task::JoinSet, time::timeout};
 use tokio_rustls::TlsAcceptor;
+use x509_parser::{extensions::GeneralName, oid_registry::OID_SIG_ED25519, parse_x509_certificate, time::ASN1Time};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,11 +32,20 @@ pub struct Listener {
 
 impl Listener {
     pub async fn open(&self) -> Result<(TcpListener, TlsAcceptor)> {
-        let acceptor = server_config(&self.certificate, &self.key)?;
+        self.bind(server_config(&self.certificate, &self.key)?).await
+    }
+
+    pub async fn open_device(&self) -> Result<(TcpListener, TlsAcceptor, String)> {
+        let (config, pin) = device_config(&self.certificate, &self.key)?;
+        let (listener, acceptor) = self.bind(config).await?;
+        Ok((listener, acceptor, pin))
+    }
+
+    async fn bind(&self, config: Arc<ServerConfig>) -> Result<(TcpListener, TlsAcceptor)> {
         let listener = TcpListener::bind(self.bind)
             .await
             .with_context(|| format!("bind HTTPS on {}", self.bind))?;
-        Ok((listener, TlsAcceptor::from(acceptor)))
+        Ok((listener, TlsAcceptor::from(config)))
     }
 }
 
@@ -46,15 +57,58 @@ fn certificates(path: &Path) -> Result<Vec<CertificateDer<'static>>> {
     .with_context(|| format!("parse certificates in {}", path.display()))
 }
 
-pub fn fingerprint(path: &Path) -> Result<String> {
-    use sha2::{Digest, Sha256};
-    let chain = certificates(path)?;
-    let cert = chain.first().context("device TLS chain is empty")?;
-    Ok(hex::encode(Sha256::digest(cert.as_ref())))
+fn fingerprint(leaf: &CertificateDer<'_>) -> String {
+    hex::encode(Sha256::digest(leaf.as_ref()))
+}
+
+pub(crate) fn device_config(certificate: &Path, key: &Path) -> Result<(Arc<ServerConfig>, String)> {
+    let chain = certificates(certificate).context("read device HTTPS certificate")?;
+    let leaf = chain.first().context("device TLS chain is empty")?;
+    validate_device_leaf(leaf)?;
+    // The operator sees the pin for the very leaf installed in the acceptor.
+    let pin = fingerprint(leaf);
+    let config = configure_server(chain, key).context("configure device HTTPS TLS")?;
+    Ok((config, pin))
+}
+
+fn validate_device_leaf(leaf: &CertificateDer<'_>) -> Result<()> {
+    let (tail, cert) = parse_x509_certificate(leaf.as_ref()).context("parse device HTTPS leaf certificate")?;
+    ensure!(tail.is_empty(), "device HTTPS leaf certificate has trailing DER bytes");
+    ensure!(
+        cert.public_key().algorithm.algorithm != OID_SIG_ED25519,
+        "device HTTPS leaf certificate uses an Ed25519 key. Use ECDSA P-256 for relay compatibility"
+    );
+    let san = cert
+        .subject_alternative_name()
+        .context("parse device HTTPS subject alternative name (SAN)")?;
+    ensure!(
+        san.is_some_and(|ext| ext.value.general_names.iter().any(|name| match name {
+            GeneralName::DNSName(dns) => !dns.is_empty(),
+            GeneralName::IPAddress(ip) => matches!(ip.len(), 4 | 16),
+            _ => false,
+        })),
+        "device HTTPS leaf certificate needs a DNS or IP subject alternative name (SAN)"
+    );
+    let now = ASN1Time::now();
+    let validity = cert.validity();
+    ensure!(
+        now >= validity.not_before,
+        "device HTTPS leaf certificate is not yet valid (notBefore {}). Check the server clock",
+        validity.not_before
+    );
+    ensure!(
+        now <= validity.not_after,
+        "device HTTPS leaf certificate has expired (notAfter {})",
+        validity.not_after
+    );
+    Ok(())
 }
 
 pub fn server_config(certificate: &Path, key: &Path) -> Result<Arc<ServerConfig>> {
-    let certs = certificates(certificate)?;
+    configure_server(certificates(certificate)?, key)
+}
+
+fn configure_server(certs: Vec<CertificateDer<'static>>, key: &Path) -> Result<Arc<ServerConfig>> {
     let private = rustls_pemfile::private_key(&mut BufReader::new(File::open(key).context("open HTTPS key")?))?
         .context("HTTPS PEM contains no private key")?;
     let mut config = ServerConfig::builder_with_provider(aws_lc_rs::default_provider().into())

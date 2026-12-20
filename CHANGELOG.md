@@ -11,5 +11,6 @@
 - Added the managed device HTTPS API for enrollment, display pairings, backups, firmware downloads and revision checks.
 - Added relay management pages, independent retained settings and display streams, and observed delivery status.
 - Added RMQTT authentication and ACL callbacks, durable revocation and verified disconnect retries.
+- Validate the device HTTPS leaf at startup and document the relay-compatible ECDSA P-256 certificate.
 
 No software release yet. This repository versions independently of the wire protocol.

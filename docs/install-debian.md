@@ -35,6 +35,81 @@ relay's policy if the import leaves its Wi-Fi empty. After a relay confirms its 
 content through the operator API and approve its pending displays.
 [Operator API](service.md#phase-1a-api) · [Device interface](service.md#phase-1b-device-interface)
 
+### Create the device HTTPS certificate
+
+Set the DNS name, IP address, or both to the exact device listener address in the relays' HTTPS URL.
+Restrict file access to the service account and host administrators. This block installs a self-signed
+ECDSA P-256 leaf with a 20-year validity period starting one day ago. Run it before enrollment on a host
+with a correct UTC clock. It stops if the certificate or key file already exists.
+[OpenSSL signing and validity options](https://docs.openssl.org/3.5/man1/openssl-ca/)
+
+```bash
+DEVICE_DNS=device.example.test  # Leave empty when the relays use only an IP address.
+DEVICE_IP=                    # Optional. Use an unbracketed IPv4 or IPv6 address.
+(
+  set -eu
+  umask 077
+  test -n "$DEVICE_DNS$DEVICE_IP"
+  case "$DEVICE_DNS" in *[!A-Za-z0-9.-]*) exit 1 ;; esac
+  case "$DEVICE_IP" in *[!0-9A-Fa-f:.]*) exit 1 ;; esac
+  getent passwd politburo >/dev/null || sudo adduser --system --group --no-create-home politburo
+  sudo install -d -o root -g politburo -m 0750 /etc/politburo
+  sudo test ! -e /etc/politburo/device-fullchain.pem
+  sudo test ! -e /etc/politburo/device-key.pem
+  work="$(mktemp -d)"
+  trap 'rm -rf -- "$work"' EXIT
+  cd "$work"
+  : > index.txt
+  printf '%s\n' 1000 > serial
+  cat > device.cnf <<'OPENSSL'
+[ca]
+default_ca = device
+[device]
+database = index.txt
+serial = serial
+new_certs_dir = .
+default_md = sha256
+policy = names
+x509_extensions = leaf
+[names]
+commonName = supplied
+[leaf]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = @names_for_relay
+[names_for_relay]
+OPENSSL
+  if test -n "$DEVICE_DNS"; then printf 'DNS.1 = %s\n' "$DEVICE_DNS" >> device.cnf; fi
+  if test -n "$DEVICE_IP"; then printf 'IP.1 = %s\n' "$DEVICE_IP" >> device.cnf; fi
+  start="$(date -u -d '1 day ago' '+%Y-%m-%d %H:%M:%S UTC')"
+  not_before="$(date -u -d "$start" +%Y%m%d%H%M%SZ)"
+  not_after="$(date -u -d "$start +20 years" +%Y%m%d%H%M%SZ)"
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 -out device-key.pem
+  openssl req -new -key device-key.pem -subj "/CN=${DEVICE_DNS:-$DEVICE_IP}" -out device.csr
+  openssl ca -batch -selfsign -notext -config device.cnf -keyfile device-key.pem \
+    -in device.csr -out device-fullchain.pem -startdate "$not_before" -enddate "$not_after"
+  if test -n "$DEVICE_DNS"; then
+    openssl verify -check_ss_sig -purpose sslserver -CAfile device-fullchain.pem \
+      -verify_hostname "$DEVICE_DNS" device-fullchain.pem
+  fi
+  if test -n "$DEVICE_IP"; then
+    openssl verify -check_ss_sig -purpose sslserver -CAfile device-fullchain.pem \
+      -verify_ip "$DEVICE_IP" device-fullchain.pem
+  fi
+  sudo install -o root -g politburo -m 0640 device-key.pem /etc/politburo/device-key.pem
+  sudo install -o root -g politburo -m 0640 device-fullchain.pem /etc/politburo/device-fullchain.pem
+  openssl x509 -in device-fullchain.pem -noout -dates -ext subjectAltName
+  openssl x509 -in device-fullchain.pem -outform DER | sha256sum
+)
+```
+
+The example configuration points to these paths. Compare the printed SHA-256 with the fingerprint on the
+operator page and on the relay during enrollment. The relay pins the leaf DER and checks the URL host
+against its SAN and the validity dates against its clock. A replacement leaf changes the pin and requires
+deliberate re-enrollment. Politburo refuses to start its device listener with an Ed25519 leaf, a leaf
+missing a DNS or IP SAN, or a leaf outside its validity period.
+
 ### Optional integration tests
 
 With RMQTT 0.24.0 available as `rmqttd` on PATH, run the opt-in tests:
@@ -45,7 +120,7 @@ cargo test --locked --offline -- --ignored
 
 Set `RMQTTD` to an absolute binary path to select another installation. The broker tests start their own
 loopback listeners with temporary TLS and RAM-only retained state. The portable-core test uses fictional
-static accounts and checks retained rebuild. The managed test runs the real callback and disconnect code
+static accounts and checks retained rebuild after restarting the broker and a Politburo process. The managed test runs the real callback and disconnect code
 with a contract-based relay client. The fleet simulation uses the real portable core for 20 relays and
 100 BLE display clients without a broker.
 

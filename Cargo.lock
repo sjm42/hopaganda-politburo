@@ -1692,6 +1692,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "turso",
+ "x509-parser",
 ]
 
 [[package]]

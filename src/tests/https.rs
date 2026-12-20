@@ -19,19 +19,22 @@ pub(super) fn write_certificates(dir: &Path) -> (PathBuf, PathBuf) {
 async fn tls13_http11_alpn_only_and_no_early_data() {
     let dir = tempfile::tempdir().unwrap();
     let (cert, key) = write_certificates(dir.path());
-    let server = tls::server_config(&cert, &key).unwrap();
+    let (server, pin) = tls::device_config(&cert, &key).unwrap();
     assert_eq!(server.max_early_data_size, 0);
     assert!(!server.send_half_rtt_data);
     let mut roots = RootCertStore::empty();
     let pem = std::fs::read(cert).unwrap();
-    roots
-        .add(rustls_pemfile::certs(&mut pem.as_slice()).next().unwrap().unwrap())
-        .unwrap();
+    let leaf = rustls_pemfile::certs(&mut pem.as_slice()).next().unwrap().unwrap();
+    use sha2::{Digest, Sha256};
+    assert_eq!(pin, hex::encode(Sha256::digest(leaf.as_ref())));
+    roots.add(leaf).unwrap();
 
-    for (version, alpn, ok) in [
-        (&rustls::version::TLS13, &b"http/1.1"[..], true),
-        (&rustls::version::TLS12, &b"http/1.1"[..], false),
-        (&rustls::version::TLS13, &b"h2"[..], false),
+    for (name, version, alpn, ok) in [
+        ("localhost", &rustls::version::TLS13, &b"http/1.1"[..], true),
+        ("127.0.0.1", &rustls::version::TLS13, &b"http/1.1"[..], true),
+        ("wrong.example.test", &rustls::version::TLS13, &b"http/1.1"[..], false),
+        ("localhost", &rustls::version::TLS12, &b"http/1.1"[..], false),
+        ("localhost", &rustls::version::TLS13, &b"h2"[..], false),
     ] {
         let version: &'static SupportedProtocolVersion = version;
         let mut client = ClientConfig::builder_with_provider(aws_lc_rs::default_provider().into())
@@ -43,15 +46,61 @@ async fn tls13_http11_alpn_only_and_no_early_data() {
         let client = TlsConnector::from(std::sync::Arc::new(client));
         let acceptor = TlsAcceptor::from(server.clone());
         let (left, right) = tokio::io::duplex(8192);
-        let (client, accepted) = tokio::join!(
-            client.connect("localhost".try_into().unwrap(), left),
-            acceptor.accept(right)
-        );
-        assert_eq!(accepted.is_ok(), ok);
-        assert_eq!(client.is_ok(), ok);
-        if let Ok(stream) = accepted {
+        let (client, accepted) = tokio::join!(client.connect(name.try_into().unwrap(), left), acceptor.accept(right));
+        assert_eq!(client.is_ok(), ok, "{name}");
+        if ok {
+            let stream = accepted.unwrap();
             assert_eq!(stream.get_ref().1.protocol_version(), Some(ProtocolVersion::TLSv1_3));
             assert_eq!(stream.get_ref().1.alpn_protocol(), Some(alpn));
         }
+    }
+}
+
+#[test]
+fn device_certificate_refuses_incompatible_leaves() {
+    use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P256_SHA256, PKCS_ED25519, date_time_ymd};
+
+    let dir = tempfile::tempdir().unwrap();
+    let cert_path = dir.path().join("fictional-device.pem");
+    let key_path = dir.path().join("fictional-device-key.pem");
+    for (algorithm, names, first_year, last_year, expected_error) in [
+        (
+            &PKCS_ED25519,
+            vec!["relay.example.test".to_owned()],
+            2000,
+            2100,
+            "Ed25519",
+        ),
+        (
+            &PKCS_ECDSA_P256_SHA256,
+            vec![],
+            2000,
+            2100,
+            "subject alternative name (SAN)",
+        ),
+        (
+            &PKCS_ECDSA_P256_SHA256,
+            vec!["relay.example.test".to_owned()],
+            2100,
+            2200,
+            "not yet valid",
+        ),
+        (
+            &PKCS_ECDSA_P256_SHA256,
+            vec!["relay.example.test".to_owned()],
+            1999,
+            2000,
+            "has expired",
+        ),
+    ] {
+        let key = KeyPair::generate_for(algorithm).unwrap();
+        let mut params = CertificateParams::new(names).unwrap();
+        params.not_before = date_time_ymd(first_year, 1, 1);
+        params.not_after = date_time_ymd(last_year, 1, 1);
+        std::fs::write(&cert_path, params.self_signed(&key).unwrap().pem()).unwrap();
+        std::fs::write(&key_path, key.serialize_pem()).unwrap();
+
+        let error = tls::device_config(&cert_path, &key_path).unwrap_err();
+        assert!(error.to_string().contains(expected_error), "{error:#}");
     }
 }

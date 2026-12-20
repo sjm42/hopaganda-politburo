@@ -120,13 +120,12 @@ async fn serve(config: Config) -> Result<()> {
             && config.operator.bind.port() != config.device.bind.port(),
         "operator and device HTTPS require different nonzero ports"
     );
+    let (device_listener, device_tls, fingerprint) = config.device.open_device().await?;
+    let (operator_listener, operator_tls) = config.operator.open().await?;
     let broker = config.mqtt.options()?;
     let central = config.mqtt.central_account()?;
     let broker_access = config.mqtt.device_access(config.broker_control.relay_uri.clone())?;
     let (callback, management) = config.broker_control.open().await?;
-    let fingerprint = tls::fingerprint(&config.device.certificate)?;
-    let (operator_listener, operator_tls) = config.operator.open().await?;
-    let (device_listener, device_tls) = config.device.open().await?;
     let (storage, mut owner) = Storage::open(&config.state_dir, true)
         .await
         .context("open Politburo storage")?;

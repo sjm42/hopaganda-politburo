@@ -39,14 +39,12 @@ mode and archive retention are follow-on work.
 
 ## Device HTTPS trust
 
-The device endpoint uses a self-signed TLS certificate with a 20-year validity period. Test that exact certificate
-with the relay's ESP-IDF mbedTLS client on the ESP32-S3, including cold boot and time synchronization. During
-intentional enrollment the relay captures the first certificate in a verification callback and stages it as its pin.
-Check hostname and validity, then require that certificate on retries and after approval. Display the full observed
-fingerprint in the relay's local GUI. The operator GUI provides the expected fingerprint for the device listener
-over a separately trusted management connection. MQTT has its own server identity and trust
-supplied through approved enrollment.
-[Relay TLS spec](https://github.com/sjm42/hopaganda-relay/blob/master/notes/firmware-design.md#managed-tls-and-psram-implementation-spec) · [TOFU model](https://www.rfc-editor.org/rfc/rfc7435.html)
+The device endpoint uses a 20-year self-signed ECDSA P-256 leaf with a DNS or IP SAN matching the device URL.
+During enrollment, the relay's mbedTLS verification callback captures the SHA-256 of the leaf DER as the
+candidate pin. Hostname and validity checks still apply. The local relay page and the operator page display
+the full fingerprint. Check the exact deployment certificate on the ESP32-S3 before commissioning.
+[Certificate runbook](install-debian.md#create-the-device-https-certificate) ·
+[Relay TLS trial](https://github.com/sjm42/hopaganda-relay/blob/acf408a457d7c50a027964b248d506689a86f56d71b36f9329d338c2b8d9f2a7/notes/firmware-design.md#tls-trial-results-2026-12-20)
 
 Require TLS 1.3 and HTTP/1.1 on both HTTPS ports. Build Axum with the HTTP/1 feature, advertise HTTP/1.1 in ALPN
 and run Hyper's HTTP/1 connection path. Keep early data and protocol upgrades off. Test TLS 1.3 acceptance and

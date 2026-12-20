@@ -655,6 +655,20 @@ async fn firmware_upload_assignment_scope_history_and_ranges() {
         hashes.push(fingerprint);
     }
     assert_eq!(temp.path().join("firmware").read_dir().unwrap().count(), 4);
+    let current = display_file(versions[2]);
+    let (headers, bytes) = firmware_over_http1(&api, &auth.device_token, &hashes[2], None).await;
+    assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"), "{headers}");
+    assert!(
+        headers
+            .lines()
+            .any(|line| line == format!("content-length: {}", current.len())),
+        "{headers}"
+    );
+    assert_eq!(bytes, current);
+
+    let (headers, _) = firmware_over_http1(&api, &other.device_token, &hashes[2], None).await;
+    assert!(headers.starts_with("HTTP/1.1 404 "), "{headers}");
+
     let download = |secret: &Secret, digest: &str, range: &'static str| {
         let auth = bearer(secret);
         let path = format!("/device/v1/firmware/{digest}");
@@ -662,25 +676,59 @@ async fn firmware_upload_assignment_scope_history_and_ranges() {
         async move { request(api, "GET", &path, &[("authorization", &auth), ("range", range)], "").await }
     };
     device_error(
-        download(&other.device_token, &hashes[2], "bytes=0-9").await,
-        StatusCode::NOT_FOUND,
-        ErrorCode::NotFound,
-    )
-    .await;
-    device_error(
         download(&auth.device_token, &hashes[0], "bytes=0-9").await,
         StatusCode::NOT_FOUND,
         ErrorCode::NotFound,
     )
     .await;
-    for digest in hashes.iter().skip(1) {
-        let response = download(&auth.device_token, digest, "bytes=-3").await;
-        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
-        assert!(response.headers().contains_key("content-range"));
-        assert_eq!(body(response).await, vec![1, 2, 3]);
+    for (version, digest) in versions.iter().zip(&hashes).skip(1) {
+        let (headers, bytes) = firmware_over_http1(&api, &auth.device_token, digest, Some("bytes=-3")).await;
+        assert!(headers.starts_with("HTTP/1.1 206 Partial Content\r\n"), "{headers}");
+        let size = display_file(version).len();
+        let range = format!("content-range: bytes {}-{}/{size}", size - 3, size - 1);
+        assert!(headers.lines().any(|line| line == range), "{headers}");
+        assert_eq!(bytes, [1, 2, 3]);
     }
     let response = download(&auth.device_token, &relay_hash, "bytes=999999-").await;
     assert_eq!(response.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+}
+
+async fn firmware_over_http1(api: &Router, token: &Secret, digest: &str, range: Option<&str>) -> (String, Vec<u8>) {
+    use hyper::server::conn::http1;
+    use hyper_util::{rt::TokioIo, service::TowerToHyperService};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        time::timeout,
+    };
+
+    let (mut client, server) = tokio::io::duplex(8192);
+    let response = async move {
+        let mut request = format!(
+            "GET /device/v1/firmware/{digest} HTTP/1.1\r\nHost: relay.example.test\r\n\
+             Connection: close\r\nAuthorization: {}\r\n",
+            bearer(token),
+        );
+        if let Some(range) = range {
+            request.push_str(&format!("Range: {range}\r\n"));
+        }
+        request.push_str("\r\n");
+        client.write_all(request.as_bytes()).await.unwrap();
+        let mut response = Vec::new();
+        client.read_to_end(&mut response).await.unwrap();
+        response
+    };
+    let serve = http1::Builder::new().serve_connection(TokioIo::new(server), TowerToHyperService::new(api.clone()));
+    let (serve, response) = timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(serve, response)
+    })
+    .await
+    .unwrap();
+    serve.unwrap();
+    let split = response.windows(4).position(|bytes| bytes == b"\r\n\r\n").unwrap() + 4;
+    (
+        String::from_utf8(response[..split].to_vec()).unwrap(),
+        response[split..].to_vec(),
+    )
 }
 
 async fn snap(store: &Storage, target: &Path) {
