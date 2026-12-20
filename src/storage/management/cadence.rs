@@ -64,8 +64,9 @@ pub(super) async fn confirm_cadence(
         )
         .await?;
     while let Some(row) = candidates.next().await? {
-        let config: RelayConfig = managed::decode(&row.get::<Vec<u8>>(0)?)?;
-        let completed = config.display_record(name).or(&DisplaySettings::defaults());
+        // The archive was validated when issued. Its older time-zone or CA syntax does not change the BLE bytes.
+        let config: RelayConfig = serde_json::from_slice(&row.get::<Vec<u8>>(0)?)?;
+        let completed = config.display_record(name).completed();
         if fingerprint(&completed.encode()?) != held.0 {
             continue;
         }

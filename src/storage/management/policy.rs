@@ -1,4 +1,3 @@
-use super::relay_limits;
 use super::*;
 use hopaganda_proto::managed::Validate;
 
@@ -38,7 +37,7 @@ impl Policy {
         if !hopaganda_proto::settings::valid_hostname(&relay.hostname) {
             return Err(field_error("hostname", HOSTNAME_HELP));
         }
-        if !relay_limits::valid_time_zone(&relay.time_zone) {
+        if !hopaganda_proto::settings::valid_time_zone(&relay.time_zone) {
             return Err(field_error(
                 "time_zone",
                 "Use a POSIX time zone such as UTC0 or leave it empty for UTC.",
@@ -59,23 +58,21 @@ impl Policy {
         if relay.wifi.is_empty() {
             return Err(field_error("wifi", "Add at least one Wi-Fi profile."));
         }
-        if relay.wifi.len() > managed::MAX_PROFILES
-            || relay
-                .wifi
-                .iter()
-                .enumerate()
-                .any(|(i, profile)| relay.wifi[..i].iter().any(|prior| prior.ssid == profile.ssid))
-        {
-            return Err(field_error(
+        Import {
+            wifi: relay.wifi.clone(),
+            ..Import::default()
+        }
+        .validate()
+        .map_err(|_| {
+            field_error(
                 "wifi",
-                "Use up to three valid Wi-Fi profiles with distinct SSIDs.",
-            ));
-        }
-        for profile in &relay.wifi {
-            if let Some(message) = relay_limits::wifi_error(profile) {
-                return Err(field_error("wifi", message));
-            }
-        }
+                concat!(
+                    "Use up to three valid profiles with distinct SSIDs. WPA-Personal needs an 8–63 byte passphrase. ",
+                    "Enterprise needs a server and PEM CA text without NUL bytes. Fixed IPv4 needs an address, ",
+                    "contiguous mask, gateway and DNS."
+                ),
+            )
+        })?;
         let defaults = &self.display_defaults;
         if defaults.profiles.is_some() || defaults.hostname.is_some() {
             return Err(field_error(
@@ -390,11 +387,8 @@ pub(super) fn config<'a>(
         relay_settings: policy.relay_settings.clone(),
         display_defaults: policy.display_defaults.clone(),
     };
-    let defaults = DisplaySettings::defaults();
-    let longest = "x".repeat(hopaganda_proto::settings::MAX_HOSTNAME_BYTES);
-    config.display_record(&longest).or(&defaults).encode()?;
     for name in names {
-        config.display_record(name).or(&defaults).encode()?;
+        config.display_record(name).encode_completed()?;
     }
     Ok(managed::encode(&config)?)
 }

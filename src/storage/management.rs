@@ -27,7 +27,6 @@ mod backups;
 mod cadence;
 mod enrollment;
 mod policy;
-mod relay_limits;
 mod reports;
 mod revocation;
 

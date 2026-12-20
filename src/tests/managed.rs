@@ -525,8 +525,27 @@ async fn policy_form_rejects_invalid_fields_and_publishes_only_valid_records() {
     assert_eq!(record.relay_settings.telemetry_s, 60);
     assert_eq!(record.relay_settings.oled_timeout_s, 86400);
     assert_eq!(record.display_record(&name).profiles.as_ref().unwrap().len(), 3);
-    assert!(record.display_record(&name).encode().unwrap().len() <= hopaganda_proto::settings::MAX_SETTINGS_BYTES);
+    assert!(
+        record.display_record(&name).encode_completed().unwrap().len() <= hopaganda_proto::settings::MAX_SETTINGS_BYTES
+    );
     assert!(super::next(&store).await.is_none());
+
+    let enterprise_only = serde_json::json!([{
+        "ssid": "Fixture Enterprise", "username": "fixture", "password": "fictional-test-password",
+        "server_domain": "radius.example.test", "ca": "-----BEGIN CERTIFICATE-----\nZmljdGlvbmFs\n-----END CERTIFICATE-----"
+    }]).to_string();
+    assert_eq!(
+        request(&gui, "POST", &path, &headers, submitted("wifi", &enterprise_only))
+            .await
+            .status(),
+        StatusCode::SEE_OTHER
+    );
+    let relay = request(&gui, "GET", &path, &headers[..1], "").await;
+    assert!(
+        String::from_utf8(body(relay).await)
+            .unwrap()
+            .contains("Displays have no WPA-Personal profile to inherit")
+    );
 }
 
 #[tokio::test]
@@ -1246,7 +1265,7 @@ async fn fleet_reports_presence_and_ages_status_using_the_configured_heartbeat()
 
 #[tokio::test]
 async fn display_deadline_follows_confirmed_policy_until_adoption_and_retirement() {
-    use hopaganda_proto::settings::{DisplaySettings, Field, PowerMode, fingerprint};
+    use hopaganda_proto::settings::{Field, PowerMode, fingerprint};
     use managed::{DisplaySettingsState, Fingerprint, PowerSource};
 
     let temp = tempdir().unwrap();
@@ -1277,11 +1296,7 @@ async fn display_deadline_follows_confirmed_policy_until_adoption_and_retirement
             .unwrap();
         let config: RelayConfig = managed::decode(&publication(&store, "config").await).unwrap();
         Fingerprint(fingerprint(
-            &config
-                .display_record("workshop")
-                .or(&DisplaySettings::defaults())
-                .encode()
-                .unwrap(),
+            &config.display_record("workshop").encode_completed().unwrap(),
         ))
     };
     let old = set(30, 200, 9, PowerMode::Auto).await;
