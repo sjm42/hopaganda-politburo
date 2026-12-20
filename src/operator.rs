@@ -29,6 +29,7 @@ mod sites;
 pub struct Setup {
     pub broker: MqttIdentity,
     pub fingerprint: String,
+    pub enrollment_url: Option<String>,
 }
 
 pub fn routes() -> Router<Operator> {
@@ -88,6 +89,7 @@ async fn index(State(app): State<Operator>, headers: HeaderMap) -> Result<Html<S
     context.insert("files", &files);
     let setup = app.setup.as_ref().ok_or(Error::Unavailable)?;
     context.insert("fingerprint", &setup.fingerprint);
+    context.insert("enrollment_url", &setup.enrollment_url);
     Ok(Html(app.templates.render("manage.html", &context)?))
 }
 

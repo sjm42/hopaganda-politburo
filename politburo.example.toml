@@ -13,6 +13,8 @@ key = "/etc/politburo/operator-key.pem"
 bind = "0.0.0.0:63749"
 certificate = "/etc/politburo/device-fullchain.pem"
 key = "/etc/politburo/device-key.pem"
+# Optional when the certificate has more than one candidate name. Use a host in its SAN, without a scheme or port.
+# enrollment_host = "device.example.test"
 
 [mqtt]
 host = "mqtt.example.test"

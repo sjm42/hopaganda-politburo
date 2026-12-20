@@ -159,7 +159,7 @@ async fn administer(storage: &Storage, action: Admin) -> Result<()> {
 async fn serve(config: Config) -> Result<()> {
     let (operator_bind, device_bind) = config.listener_binds()?;
     let (operator_listener, operator_tls) = config.operator.open(operator_bind).await?;
-    let (device_listener, device_tls, fingerprint) = config.device.open_device(device_bind).await?;
+    let (device_listener, device_tls, device_identity) = config.device.open_device(device_bind).await?;
     let broker = config.mqtt.options()?;
     let central = config.mqtt.central_account()?;
     let broker_access = config.mqtt.device_access(config.broker_control.relay_uri.clone())?;
@@ -176,7 +176,8 @@ async fn serve(config: Config) -> Result<()> {
         auth::Auth::new(hash)?,
         Some(operator::Setup {
             broker: broker_access.clone(),
-            fingerprint,
+            fingerprint: device_identity.fingerprint,
+            enrollment_url: device_identity.enrollment_url,
         }),
     )?;
     let device = device::Api::new(storage.clone(), broker_access).router();

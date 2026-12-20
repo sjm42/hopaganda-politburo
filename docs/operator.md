@@ -5,9 +5,9 @@ devices and change assignments. The example site is North Gallery, with an Entra
 
 ## Enroll a relay
 
-1. On the relay's local admin page, enter the device HTTPS URL for this installation. Check that the relay has
+1. In Politburo, open **Relay management** and copy **Relay enrollment URL**. Open the enrollment window.
+2. Paste the URL into the relay's Politburo page and submit the enrollment. Check that the relay has
    network access and a valid clock.
-2. In Politburo, open **Relay management** and open the enrollment window. Submit the enrollment on the relay.
 3. Compare the full device HTTPS certificate fingerprint on both screens. Match the relay ID and six-digit
    code to its pending row. Choose which settings to import and approve the row.
 4. Let the relay finish enrollment and reconnect. Open its Politburo page and check **Broker availability**

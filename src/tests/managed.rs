@@ -197,9 +197,27 @@ fn operator(store: &Storage) -> Router {
         Some(Setup {
             broker: broker_access(),
             fingerprint: "a1".repeat(32),
+            enrollment_url: Some("https://device.example.test:63749".into()),
         }),
     )
     .unwrap()
+}
+
+#[tokio::test]
+async fn relay_management_gives_the_enrollment_url_to_the_operator() {
+    let temp = tempdir().unwrap();
+    let (store, _) = Storage::open(temp.path(), false).await.unwrap();
+    let app = operator(&store);
+    let (cookie, _) = session(&app).await;
+    let page = request(&app, "GET", "/manage", &[("cookie", &cookie)], "").await;
+    assert_eq!(page.status(), StatusCode::OK);
+    let html = String::from_utf8(body(page).await).unwrap();
+    assert!(html.contains("Relay enrollment URL"));
+    assert!(
+        html.replace("&#x2F;", "/")
+            .contains("value=\"https://device.example.test:63749\" readonly")
+    );
+    assert!(html.contains("Device HTTPS certificate SHA-256"));
 }
 
 fn form_body(form: &[(&str, &str)]) -> String {

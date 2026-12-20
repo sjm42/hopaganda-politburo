@@ -182,9 +182,14 @@ relay's policy if the import leaves its Wi-Fi empty. After a relay confirms its 
 content through the operator API and approve its pending displays.
 [Operator API](service.md#phase-1a-api) · [Device interface](service.md#phase-1b-device-interface)
 
-For the shared certificate example, enter `https://device.example.test:63749` on the relay when enrolling.
-Politburo hands out `mqtts://device.example.test:62483` from its MQTT configuration unless a relay URI is set
-explicitly.
+Copy **Relay enrollment URL** from **Relay management** into the relay's Politburo page. Politburo combines
+the configured device port with a single usable DNS name from the device certificate, or a single usable
+IPv4 SAN when there is no such DNS name. For a certificate with multiple names, or to choose a different
+matching address, set `enrollment_host = "device.example.test"` under `[device]` and restart Politburo.
+Use a hostname or IPv4 address that relays can reach and that matches the device certificate SAN.
+
+The shared certificate example gives `https://device.example.test:63749` for enrollment. Politburo hands out
+`mqtts://device.example.test:62483` from its MQTT configuration unless a relay URI is set explicitly.
 
 ### Run the operator UI and API behind nginx
 

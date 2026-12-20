@@ -41,6 +41,14 @@
         {% if window_open %}<span class="badge on">Window open</span>
         {% else %}<span class="badge">Window closed</span>{% endif %}
       </div>
+      {% if enrollment_url %}
+      <label>Relay enrollment URL
+        <input type="text" value="{{ enrollment_url }}" readonly spellcheck="false">
+      </label>
+      <p class="hint">Enter this URL on the relay’s Politburo page.</p>
+      {% else %}
+      <p class="hint">Set <code>[device].enrollment_host</code> in Politburo’s config to display the relay enrollment URL.</p>
+      {% endif %}
       <p class="hint">Compare the full fingerprint with the one shown on the relay before approving enrollment.</p>
       <dl class="fingerprint">
         <dt>Device HTTPS certificate SHA-256</dt>

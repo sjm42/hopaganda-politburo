@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show the relay enrollment URL in Relay management, using a certificate name or configured enrollment host.
+
 - Support a loopback HTTP operator listener behind nginx. Browser session cookies remain Secure.
 - Show approved display check-in times in UTC with their age on the relay and fleet pages.
 

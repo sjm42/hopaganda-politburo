@@ -79,14 +79,15 @@ async fn operator_listener_accepts_tls_or_loopback_http_and_refuses_incomplete_s
 async fn tls13_http11_alpn_only_and_no_early_data() {
     let dir = tempfile::tempdir().unwrap();
     let (cert, key) = write_certificates(dir.path());
-    let (server, pin) = tls::device_config(&cert, &key).unwrap();
+    let (server, identity) = tls::device_config(&cert, &key, 63749, None).unwrap();
     assert_eq!(server.max_early_data_size, 0);
     assert!(!server.send_half_rtt_data);
     let mut roots = RootCertStore::empty();
     let pem = std::fs::read(cert).unwrap();
     let leaf = rustls_pemfile::certs(&mut pem.as_slice()).next().unwrap().unwrap();
     use sha2::{Digest, Sha256};
-    assert_eq!(pin, hex::encode(Sha256::digest(leaf.as_ref())));
+    assert_eq!(identity.fingerprint, hex::encode(Sha256::digest(leaf.as_ref())));
+    assert!(identity.enrollment_url.is_none());
     roots.add(leaf).unwrap();
 
     for (name, version, alpn, ok) in [
@@ -160,7 +161,61 @@ fn device_certificate_refuses_incompatible_leaves() {
         std::fs::write(&cert_path, params.self_signed(&key).unwrap().pem()).unwrap();
         std::fs::write(&key_path, key.serialize_pem()).unwrap();
 
-        let error = tls::device_config(&cert_path, &key_path).unwrap_err();
+        let error = tls::device_config(&cert_path, &key_path, 63749, None).unwrap_err();
         assert!(error.to_string().contains(expected_error), "{error:#}");
     }
+}
+
+#[test]
+fn enrollment_url_uses_the_device_port_and_a_certificate_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let cert_path = dir.path().join("fictional-device.pem");
+    let key_path = dir.path().join("fictional-device-key.pem");
+    let install = |names: &[&str]| {
+        let rcgen::CertifiedKey { cert, signing_key } =
+            rcgen::generate_simple_self_signed(names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>())
+                .unwrap();
+        std::fs::write(&cert_path, cert.pem()).unwrap();
+        std::fs::write(&key_path, signing_key.serialize_pem()).unwrap();
+    };
+    let url =
+        |host| tls::device_config(&cert_path, &key_path, 61843, host).map(|(_, identity)| identity.enrollment_url);
+    install(&["device.example.test", "192.0.2.10"]);
+    assert_eq!(url(None).unwrap().as_deref(), Some("https://device.example.test:61843"));
+    install(&["192.0.2.10", "127.0.0.1"]);
+    assert_eq!(url(None).unwrap().as_deref(), Some("https://192.0.2.10:61843"));
+
+    install(&["device.example.test", "mqtt.example.test", "192.0.2.10"]);
+    assert!(url(None).unwrap().is_none());
+    assert_eq!(
+        url(Some("DEVICE.example.test")).unwrap().as_deref(),
+        Some("https://device.example.test:61843")
+    );
+    assert!(
+        url(Some("operator.example.test"))
+            .unwrap_err()
+            .to_string()
+            .contains("certificate SAN")
+    );
+    for bad in [
+        "127.0.0.1",
+        "0.0.0.0",
+        "https://device.example.test",
+        "device.example.test:61843",
+    ] {
+        assert!(
+            url(Some(bad))
+                .unwrap_err()
+                .to_string()
+                .contains("DNS name or usable IPv4"),
+            "{bad}"
+        );
+    }
+
+    install(&["*.example.test"]);
+    assert!(url(None).unwrap().is_none());
+    assert_eq!(
+        url(Some("device.example.test")).unwrap().as_deref(),
+        Some("https://device.example.test:61843")
+    );
 }

@@ -1,7 +1,8 @@
 use std::{
+    collections::BTreeSet,
     fs::File,
     io::BufReader,
-    net::SocketAddr,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -15,7 +16,13 @@ use hyper_util::{
     service::TowerToHyperService,
 };
 use rumqttc::{TlsConfiguration, Transport};
-use rustls::{ClientConfig, RootCertStore, ServerConfig, crypto::aws_lc_rs, pki_types::CertificateDer};
+use rustls::{
+    ClientConfig, RootCertStore, ServerConfig,
+    client::verify_server_name,
+    crypto::aws_lc_rs,
+    pki_types::{CertificateDer, ServerName},
+    server::ParsedCertificate,
+};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::{net::TcpListener, sync::Semaphore, task::JoinSet, time::timeout};
@@ -77,17 +84,29 @@ impl OperatorListener {
 #[serde(deny_unknown_fields)]
 pub struct DeviceListener {
     pub bind: Option<SocketAddr>,
+    enrollment_host: Option<String>,
     certificate: PathBuf,
     key: PathBuf,
 }
 
+#[derive(Debug)]
+pub struct DeviceIdentity {
+    pub fingerprint: String,
+    pub enrollment_url: Option<String>,
+}
+
 impl DeviceListener {
-    pub async fn open_device(&self, bind: SocketAddr) -> Result<(TcpListener, TlsAcceptor, String)> {
-        let (config, pin) = device_config(&self.certificate, &self.key)?;
+    pub async fn open_device(&self, bind: SocketAddr) -> Result<(TcpListener, TlsAcceptor, DeviceIdentity)> {
+        let (config, identity) = device_config(
+            &self.certificate,
+            &self.key,
+            bind.port(),
+            self.enrollment_host.as_deref(),
+        )?;
         let listener = TcpListener::bind(bind)
             .await
             .with_context(|| format!("bind device HTTPS on {bind}"))?;
-        Ok((listener, TlsAcceptor::from(config), pin))
+        Ok((listener, TlsAcceptor::from(config), identity))
     }
 }
 
@@ -103,17 +122,20 @@ fn fingerprint(leaf: &CertificateDer<'_>) -> String {
     hex::encode(Sha256::digest(leaf.as_ref()))
 }
 
-pub(crate) fn device_config(certificate: &Path, key: &Path) -> Result<(Arc<ServerConfig>, String)> {
+pub(crate) fn device_config(
+    certificate: &Path,
+    key: &Path,
+    port: u16,
+    enrollment_host: Option<&str>,
+) -> Result<(Arc<ServerConfig>, DeviceIdentity)> {
     let chain = certificates(certificate).context("read device HTTPS certificate")?;
     let leaf = chain.first().context("device TLS chain is empty")?;
-    validate_device_leaf(leaf)?;
-    // The operator sees the pin for the very leaf installed in the acceptor.
-    let pin = fingerprint(leaf);
+    let identity = device_identity(leaf, port, enrollment_host)?;
     let config = configure_server(chain, key).context("configure device HTTPS TLS")?;
-    Ok((config, pin))
+    Ok((config, identity))
 }
 
-fn validate_device_leaf(leaf: &CertificateDer<'_>) -> Result<()> {
+fn device_identity(leaf: &CertificateDer<'_>, port: u16, enrollment_host: Option<&str>) -> Result<DeviceIdentity> {
     let (tail, cert) = parse_x509_certificate(leaf.as_ref()).context("parse device HTTPS leaf certificate")?;
     ensure!(tail.is_empty(), "device HTTPS leaf certificate has trailing DER bytes");
     ensure!(
@@ -122,13 +144,14 @@ fn validate_device_leaf(leaf: &CertificateDer<'_>) -> Result<()> {
     );
     let san = cert
         .subject_alternative_name()
-        .context("parse device HTTPS subject alternative name (SAN)")?;
+        .context("parse device HTTPS subject alternative name (SAN)")?
+        .context("device HTTPS leaf certificate needs a DNS or IP subject alternative name (SAN)")?;
     ensure!(
-        san.is_some_and(|ext| ext.value.general_names.iter().any(|name| match name {
+        san.value.general_names.iter().any(|name| match name {
             GeneralName::DNSName(dns) => !dns.is_empty(),
             GeneralName::IPAddress(ip) => matches!(ip.len(), 4 | 16),
             _ => false,
-        })),
+        }),
         "device HTTPS leaf certificate needs a DNS or IP subject alternative name (SAN)"
     );
     let now = ASN1Time::now();
@@ -143,7 +166,74 @@ fn validate_device_leaf(leaf: &CertificateDer<'_>) -> Result<()> {
         "device HTTPS leaf certificate has expired (notAfter {})",
         validity.not_after
     );
-    Ok(())
+    let host = if let Some(host) = enrollment_host {
+        let host = host.to_ascii_lowercase();
+        let name = relay_host(&host).context("[device].enrollment_host must be a DNS name or usable IPv4 address")?;
+        let parsed = ParsedCertificate::try_from(leaf).context("read the device HTTPS certificate for enrollment")?;
+        verify_server_name(&parsed, &name)
+            .context("[device].enrollment_host must match the device HTTPS certificate SAN")?;
+        Some(host)
+    } else {
+        infer_enrollment_host(&san.value.general_names)
+    };
+    Ok(DeviceIdentity {
+        fingerprint: fingerprint(leaf),
+        enrollment_url: host.map(|host| format!("https://{host}:{port}")),
+    })
+}
+
+fn relay_host(host: &str) -> Option<ServerName<'_>> {
+    // The relay enrollment form accepts DNS names and IPv4, without an embedded scheme, port or path.
+    if host.len() > 253
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
+    {
+        return None;
+    }
+    let name = ServerName::try_from(host).ok()?;
+    let usable = match &name {
+        ServerName::DnsName(dns) => {
+            let dns = dns.as_ref().trim_end_matches('.');
+            dns != "localhost" && !dns.ends_with(".localhost")
+        }
+        ServerName::IpAddress(ip) => {
+            matches!(IpAddr::from(*ip), IpAddr::V4(ip) if usable_enrollment_ip(ip))
+        }
+        _ => false,
+    };
+    usable.then_some(name)
+}
+
+fn usable_enrollment_ip(ip: Ipv4Addr) -> bool {
+    !ip.is_loopback() && !ip.is_unspecified() && !ip.is_multicast() && !ip.is_broadcast()
+}
+
+fn infer_enrollment_host(names: &[GeneralName<'_>]) -> Option<String> {
+    let mut dns_names = BTreeSet::new();
+    let mut addresses = BTreeSet::new();
+    for name in names {
+        match name {
+            GeneralName::DNSName(dns) => {
+                let host = dns.to_ascii_lowercase();
+                if matches!(relay_host(&host), Some(ServerName::DnsName(_))) {
+                    dns_names.insert(host);
+                }
+            }
+            GeneralName::IPAddress([a, b, c, d]) => {
+                let ip = Ipv4Addr::new(*a, *b, *c, *d);
+                if usable_enrollment_ip(ip) {
+                    addresses.insert(ip);
+                }
+            }
+            _ => {}
+        }
+    }
+    match (dns_names.len(), addresses.len()) {
+        (1, _) => dns_names.into_iter().next(),
+        (0, 1) => addresses.first().map(Ipv4Addr::to_string),
+        _ => None,
+    }
 }
 
 pub fn server_config(certificate: &Path, key: &Path) -> Result<Arc<ServerConfig>> {
