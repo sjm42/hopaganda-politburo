@@ -40,6 +40,7 @@ pub fn operator(storage: Storage, auth: Auth, setup: Option<crate::operator::Set
         ("content.html", include_str!("../templates/content.html")),
         ("content-edit.html", include_str!("../templates/content-edit.html")),
         ("fleet.html", include_str!("../templates/fleet.html")),
+        ("sites.html", include_str!("../templates/sites.html")),
         ("display-status.html", include_str!("../templates/display-status.html")),
         (
             "firmware-rollout.html",
@@ -341,6 +342,7 @@ impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let status = match self {
             Self::Invalid(_) => StatusCode::BAD_REQUEST,
+            Self::Conflict(_) => StatusCode::CONFLICT,
             Self::PolicyField { .. } => StatusCode::UNPROCESSABLE_ENTITY,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Stale => StatusCode::PRECONDITION_FAILED,

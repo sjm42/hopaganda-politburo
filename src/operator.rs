@@ -23,6 +23,7 @@ use crate::{
 };
 
 mod author;
+mod sites;
 
 #[derive(Clone)]
 pub struct Setup {
@@ -33,6 +34,7 @@ pub struct Setup {
 pub fn routes() -> Router<Operator> {
     Router::new()
         .merge(author::routes())
+        .merge(sites::routes())
         .route("/fleet", get(fleet))
         .route("/manage", get(index))
         .route("/manage/window", post(window))
@@ -54,10 +56,10 @@ pub fn routes() -> Router<Operator> {
 
 async fn fleet(State(app): State<Operator>, headers: HeaderMap) -> Result<Html<String>> {
     let checked = session(&app, &headers)?;
-    let rows = app.storage.call(|db| Box::pin(db.fleet())).await?;
+    let groups = app.storage.call(|db| Box::pin(db.fleet())).await?;
     let mut context = view(&checked);
     context.insert("navigation", "fleet");
-    context.insert("rows", &rows);
+    context.insert("groups", &groups);
     Ok(Html(app.templates.render("fleet.html", &context)?))
 }
 
@@ -160,7 +162,7 @@ async fn render_relay(
     checked: &Session,
     issue: Option<(&str, &str)>,
 ) -> Result<Html<String>> {
-    let (mut policy, displays, files, mut status, delivery, entries, default_content, backups) = app
+    let (mut policy, displays, files, mut status, delivery, entries, default_content, backups, sites, site_id) = app
         .storage
         .call(move |db| {
             Box::pin(async move {
@@ -175,6 +177,8 @@ async fn render_relay(
                     db.content_entries().await?,
                     db.default_content(id).await?,
                     db.backup_rows(id).await?,
+                    db.sites().await?,
+                    db.relay_site(id).await?,
                 ))
             })
         })
@@ -206,6 +210,8 @@ async fn render_relay(
     settings.admin_token = None;
     policy.display_defaults.admin_token = None;
     context.insert("id", &id);
+    context.insert("sites", &sites);
+    context.insert("site_id", &site_id);
     context.insert(
         "settings",
         &serde_json::json!({

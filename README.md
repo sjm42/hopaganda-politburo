@@ -15,6 +15,8 @@ The relay page shows delivery for content, settings and the approved display lis
 settings or display-list refusals reported by the relay.
 Open **Fleet** for relay presence, firmware, stream delivery and pairing counts. Status older than three heartbeat
 intervals marks a relay missing.
+Use **Sites** to create and rename fleet groups, then assign relays from the **Site** section on each relay page.
+Fleet shows missing signs and relays with pending content or settings for each site, with **Unassigned** last.
 Expand approved displays in **Fleet**, or open a relay, to see check-in, power, settings adoption and content evidence.
 Check-in deadlines use the last confirmed settings and maximum jitter. After removing a sign over BLE, retire it on
 the relay page to stop counting it as missing.

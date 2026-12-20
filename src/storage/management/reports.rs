@@ -8,7 +8,43 @@ use hopaganda_proto::managed::{
 use serde_json::Value;
 
 #[derive(Serialize)]
-pub struct FleetRow {
+pub struct FleetGroup {
+    name: String,
+    rows: Vec<FleetRow>,
+    missing_signs: usize,
+    pending_content: usize,
+    pending_settings: usize,
+}
+
+impl FleetGroup {
+    fn new(name: String, rows: Vec<FleetRow>) -> Self {
+        let missing_signs = rows
+            .iter()
+            .flat_map(|row| &row.displays)
+            .filter(|display| display.missing)
+            .count();
+        let pending = |label| {
+            rows.iter()
+                .filter(|row| {
+                    row.delivery
+                        .streams
+                        .iter()
+                        .any(|stream| stream.label == label && (stream.state == "pending" || stream.desired.is_some()))
+                })
+                .count()
+        };
+        Self {
+            name,
+            missing_signs,
+            pending_content: pending("Content"),
+            pending_settings: pending("Settings"),
+            rows,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct FleetRow {
     relay: super::revocation::RelayRow,
     status: Option<RelayStatus>,
     availability: Option<Value>,
@@ -180,10 +216,10 @@ fn reported<T: serde::de::DeserializeOwned>(rows: &[Value], topic: &str) -> Resu
 }
 
 impl Database {
-    pub async fn fleet(&self) -> Result<Vec<FleetRow>> {
+    pub async fn fleet(&self) -> Result<Vec<FleetGroup>> {
         let now = u64::try_from(now_ms()?)?;
         let files = self.firmware_rows().await?;
-        let mut fleet = Vec::new();
+        let mut fleet = HashMap::<_, Vec<_>>::new();
         for relay in self.relay_rows().await? {
             let observations = self.observed_rows(relay.relay).await?;
             let status: Option<RelayStatus> = reported(&observations, "status")?;
@@ -200,7 +236,7 @@ impl Database {
             let pending = pairings.iter().filter(|pairing| pairing.decision == "pending").count();
             let delivery = self.delivery(relay.relay, &observations).await?;
             let rollout = rollout(&settings, status.as_ref(), &files);
-            fleet.push(FleetRow {
+            fleet.entry(relay.site_id).or_default().push(FleetRow {
                 displays: approved_display_status(
                     &pairings,
                     &observations,
@@ -217,7 +253,16 @@ impl Database {
                 pending,
             });
         }
-        Ok(fleet)
+        let mut groups: Vec<_> = self
+            .sites()
+            .await?
+            .into_iter()
+            .map(|site| FleetGroup::new(site.name, fleet.remove(&Some(site.id)).unwrap_or_default()))
+            .collect();
+        if let Some(rows) = fleet.remove(&None) {
+            groups.push(FleetGroup::new("Unassigned".to_owned(), rows));
+        }
+        Ok(groups)
     }
 
     pub async fn mqtt_active(&self, relay: DeviceId) -> Result<bool> {

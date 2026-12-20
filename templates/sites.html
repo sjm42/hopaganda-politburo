@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Sites · Hopaganda Politburo{% endblock title %}
+{% block content %}
+  <header class="page-heading row">
+    <h1>Sites</h1>
+    <a class="button" href="/fleet">View fleet</a>
+  </header>
+  {% if issue %}<p class="notice" role="alert">{{ issue }}</p>{% endif %}
+  <section class="panel" aria-labelledby="new-site">
+    <h2 id="new-site">Create a site</h2>
+    <form class="compact-form" method="post" action="/sites">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Name <input name="name" maxlength="128" required></label>
+      <button type="submit" class="primary">Create site</button>
+    </form>
+  </section>
+  {% for site in sites %}
+  <section class="panel" aria-labelledby="site-{{ site.id }}">
+    <h2 id="site-{{ site.id }}">{{ site.name }}</h2>
+    <p>{{ site.relay_count }} assigned {% if site.relay_count == 1 %}relay{% else %}relays{% endif %}</p>
+    <form class="compact-form" method="post" action="/sites/{{ site.id }}/rename">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Name <input name="name" maxlength="128" value="{{ site.name }}" required></label>
+      <button type="submit">Rename site</button>
+    </form>
+    {% if site.relay_count == 0 %}
+    <form class="actions" method="post" action="/sites/{{ site.id }}/delete">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit">Delete empty site</button>
+    </form>
+    {% endif %}
+  </section>
+  {% endfor %}
+{% endblock content %}

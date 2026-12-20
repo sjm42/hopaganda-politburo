@@ -213,10 +213,9 @@ the relay and display firmware rollout catches up.
   the relay's WPA-Personal profiles; warn when that leaves them none.
 - Politburo uses fingerprint-confirmed adoption and the last confirmed interval for missing-sign deadlines.
   Fleet and relay status show unknown until Politburo can prove the cadence.
-- Site-grouped status: missing signs, pending content and settings,
-  connectivity, firmware versions against the assignment and package state, with observation times and unknowns
-  shown as unknown.
-  Verify with the simulated fleet.
+- The despot can create, rename and delete empty sites and assign relays on their detail pages. Fleet groups by
+  site, with Unassigned last. The site totals count missing signs and relays with pending content or settings,
+  including revisions that are still queued. Linux tests cover site membership, auditing and the summary counts.
 - Remove a sign with the existing BLE **Remove**, then mark it retired in Politburo. Its observations stay in history.
 
 ## Phase 4 · Backups and operations

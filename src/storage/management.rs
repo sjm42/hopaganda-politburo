@@ -29,6 +29,7 @@ mod enrollment;
 mod policy;
 mod reports;
 mod revocation;
+mod sites;
 
 pub use enrollment::{Collection, ImportChoices, MqttIdentity, digest};
 pub use policy::{HOSTNAME_HELP, Policy, field_error};

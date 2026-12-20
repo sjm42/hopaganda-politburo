@@ -6,8 +6,12 @@
     <h1>Fleet</h1>
     <a class="button" href="/manage">Manage relays</a>
   </header>
-  {% if rows %}
-  <div class="panel table-scroll" tabindex="0" role="region" aria-label="Fleet overview">
+  {% for group in groups %}
+  <section class="panel" aria-labelledby="fleet-group-{{ loop.index }}">
+    <h2 id="fleet-group-{{ loop.index }}">{{ group.name }}</h2>
+    <p>Missing signs <strong>{{ group.missing_signs }}</strong> · Pending content <strong>{{ group.pending_content }}</strong> · Pending settings <strong>{{ group.pending_settings }}</strong></p>
+    {% if group.rows %}
+    <div class="table-scroll" tabindex="0" role="region" aria-label="{{ group.name }} relays">
     <table class="status-table">
       <thead><tr>
         <th scope="col">Relay</th><th scope="col">Mode</th><th scope="col">Broker availability</th>
@@ -15,7 +19,7 @@
         <th scope="col">Delivery</th><th scope="col">Displays</th>
       </tr></thead>
       <tbody>
-        {% for row in rows %}
+        {% for row in group.rows %}
         <tr>
           <th scope="row">
             <a class="device-id" href="/manage/relays/{{ row.relay.relay }}">{{ row.relay.relay }}</a>
@@ -53,7 +57,9 @@
           </td>
           <td>
             {% for stream in row.delivery.streams %}
-              <div>{{ stream.label }} <span class="badge kind{% if stream.state == 'delivered' %} on{% elif stream.state == 'pending' %} warn{% endif %}">{{ stream.state }}</span></div>
+              <div>{{ stream.label }} <span class="badge kind{% if stream.state == 'delivered' %} on{% elif stream.state == 'pending' %} warn{% endif %}">{{ stream.state }}</span>
+                {% if stream.desired and stream.state == 'delivered' %}<small>New revision awaiting publication</small>{% endif %}
+              </div>
             {% endfor %}
           </td>
           <td>
@@ -72,8 +78,12 @@
         {% endfor %}
       </tbody>
     </table>
-  </div>
+    </div>
+    {% else %}
+    <p>No relays assigned.</p>
+    {% endif %}
+  </section>
   {% else %}
   <p class="panel">No relays enrolled.</p>
-  {% endif %}
+  {% endfor %}
 {% endblock content %}

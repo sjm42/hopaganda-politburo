@@ -258,6 +258,11 @@ grouped by site, with an exceptions view and links to the affected relay and sig
 | Firmware needs attention | Last reported relay or sign version versus the configured baseline for that product/model. Distinguish unknown version and an unset baseline. |
 | Device needs attention | Low battery or maintenance state when reported. Give the observation time and leave unavailable fields unknown. |
 
+The despot manages sites in **Sites** and assigns each relay to one site or **Unassigned** on its detail page.
+Move all relays out of a site before deleting it. Site and membership changes are audited. Fleet lists named sites
+by name and puts unassigned relays last. Each group counts approved signs past their confirmed check-in deadline
+and relays with content or settings awaiting publication or acceptance.
+
 A new BLE association enters pending inventory through the relay. Keep approved devices visible during outages and offer an
 explicit retire action for removed signs. A pending sign looks the same as a freshly paired sign with no content.
 Unknown cadence does not suppress an older content or settings mismatch.

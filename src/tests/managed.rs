@@ -678,14 +678,23 @@ async fn backup_migration_preserves_the_pre_history_archive() {
             .await
             .unwrap();
         conn.execute(
+            "INSERT INTO managed_relays(relay_id, model, firmware, device_hash, mqtt_hash, epoch, settings, display_defaults)
+             VALUES (?1, 'fictional-relay', 'fictional-previous', zeroblob(32), zeroblob(32), 0, '{}', '{}')",
+            [RELAY_A.to_string()],
+        )
+        .await
+        .unwrap();
+        conn.execute(
             "INSERT INTO latest_backup VALUES (?1,?2,?3,?4)",
             turso::params![RELAY_A.to_string(), digest, bytes.len() as i64, 42],
         )
         .await
         .unwrap();
     }
+    std::fs::write(dir.join("revocations.jsonl"), "").unwrap();
 
     let (store, _) = Storage::open(dir, false).await.unwrap();
+    assert_eq!(store.call(|db| Box::pin(db.relay_site(RELAY_A))).await.unwrap(), None);
     let rows = store.call(|db| Box::pin(db.backup_rows(RELAY_A))).await.unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].stored_ms, 42);
@@ -1195,6 +1204,175 @@ fn message(path: &str, bytes: Vec<u8>, retained: bool) -> Publish {
 }
 
 #[tokio::test]
+async fn despot_manages_sites_and_moves_relays_between_fleet_groups() {
+    let temp = tempdir().unwrap();
+    let (store, owner) = Storage::open(temp.path(), false).await.unwrap();
+    let broker = broker_access();
+    let api = Api::new(store.clone(), broker.clone()).router();
+    enrolled(&store, &api, &broker, RELAY_A, 40).await;
+    enrolled(&store, &api, &broker, RELAY_B, 41).await;
+    let gui = operator(&store);
+    let (cookie, csrf) = session(&gui).await;
+    let headers = [
+        ("cookie", cookie.as_str()),
+        ("content-type", "application/x-www-form-urlencoded"),
+    ];
+    let assign = format!("/manage/relays/{RELAY_A}/site");
+    let relay = format!("/manage/relays/{RELAY_A}");
+    let post = async |path: &str, fields: &[(&str, &str)], status| {
+        let form = form_body(fields);
+        let response = request(&gui, "POST", path, &headers, form).await;
+        assert_eq!(response.status(), status, "{path}");
+        response
+    };
+    let read = async |path: &str| {
+        let response = request(&gui, "GET", path, &headers[..1], "").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        String::from_utf8(body(response).await).unwrap()
+    };
+
+    assert_eq!(
+        request(&gui, "GET", "/sites", &[], "").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        request(&gui, "POST", "/sites", &headers[1..], "csrf=made-up&name=Unauthorized")
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED,
+    );
+    post(
+        "/sites",
+        &[("csrf", "made-up"), ("name", "Fictional Gallery")],
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    post("/sites", &[("csrf", &csrf), ("name", "   ")], StatusCode::BAD_REQUEST).await;
+    for (name, status) in [
+        ("Moon Gallery", StatusCode::SEE_OTHER),
+        ("Beech Hall", StatusCode::SEE_OTHER),
+        (" Moon Gallery ", StatusCode::CONFLICT),
+    ] {
+        post("/sites", &[("csrf", &csrf), ("name", name)], status).await;
+    }
+    let sites = store.call(|db| Box::pin(db.sites())).await.unwrap();
+    assert_eq!((&*sites[0].name, &*sites[1].name), ("Beech Hall", "Moon Gallery"));
+    let id = sites[1].id;
+    let site = id.to_string();
+    let rename = format!("/sites/{id}/rename");
+    let delete = format!("/sites/{id}/delete");
+    post(&assign, &[("csrf", &csrf), ("site_id", "999")], StatusCode::NOT_FOUND).await;
+    post(
+        &assign,
+        &[("csrf", "made-up"), ("site_id", &site)],
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    post(&assign, &[("csrf", &csrf), ("site_id", &site)], StatusCode::SEE_OTHER).await;
+    post(&assign, &[("csrf", &csrf), ("site_id", &site)], StatusCode::SEE_OTHER).await;
+    assert!(
+        read(&relay)
+            .await
+            .contains(&format!("value=\"{id}\" selected>Moon Gallery"))
+    );
+    assert!(read("/sites").await.contains("1 assigned relay"));
+
+    post(
+        &rename,
+        &[("csrf", &csrf), ("name", "Beech Hall")],
+        StatusCode::CONFLICT,
+    )
+    .await;
+    post(
+        &rename,
+        &[("csrf", &csrf), ("name", "Willow Gallery")],
+        StatusCode::SEE_OTHER,
+    )
+    .await;
+    let content = super::create(&store, "Willow Gallery hours", "Fictional hours").await;
+    super::assign(&store, RELAY_A, content.id).await;
+    let fleet = read("/fleet").await;
+    let beech = fleet.find(">Beech Hall</h2>").unwrap();
+    let willow = fleet.find(">Willow Gallery</h2>").unwrap();
+    let unassigned = fleet.find(">Unassigned</h2>").unwrap();
+    assert!(beech < willow && willow < unassigned);
+    assert!(fleet[beech..willow].contains("No relays assigned."));
+    assert!(fleet[willow..unassigned].contains(&RELAY_A.to_string()));
+    assert!(
+        fleet[willow..unassigned].contains("Pending content <strong>1</strong> · Pending settings <strong>1</strong>")
+    );
+    assert!(fleet[unassigned..].contains(&RELAY_B.to_string()));
+    assert!(fleet[unassigned..].contains("Pending content <strong>0</strong> · Pending settings <strong>1</strong>"));
+    let blocked = post(&delete, &[("csrf", &csrf)], StatusCode::CONFLICT).await;
+    assert!(
+        String::from_utf8(body(blocked).await)
+            .unwrap()
+            .contains("Move the assigned relays before deleting this site.")
+    );
+
+    let revoke = format!("{relay}/revoke");
+    post(
+        &revoke,
+        &[
+            ("csrf", &csrf),
+            ("confirm", &RELAY_A.to_string()),
+            ("reason", "Fictional replacement"),
+        ],
+        StatusCode::SEE_OTHER,
+    )
+    .await;
+    store
+        .call(|db| {
+            Box::pin(async move {
+                let kick = db.kicks()?.into_iter().find(|kick| kick.relay == RELAY_A).unwrap();
+                db.kicked(kick)
+            })
+        })
+        .await
+        .unwrap();
+    enrolled(&store, &api, &broker, RELAY_A, 42).await;
+    assert!(
+        read(&relay)
+            .await
+            .contains(&format!("value=\"{id}\" selected>Willow Gallery"))
+    );
+    post(&assign, &[("csrf", &csrf), ("site_id", "")], StatusCode::SEE_OTHER).await;
+    assert!(read(&relay).await.contains("value=\"\" selected>Unassigned"));
+    post(&delete, &[("csrf", &csrf)], StatusCode::SEE_OTHER).await;
+    assert!(!read("/fleet").await.contains("Willow Gallery"));
+    drop((api, gui, store));
+    owner.await.unwrap();
+
+    let path = temp.path().join("politburo.db");
+    let db = turso::Builder::new_local(path.to_str().unwrap()).build().await.unwrap();
+    let conn = db.connect().unwrap();
+    let mut audit = conn
+        .query(
+            "SELECT actor, action, resource FROM audit
+         WHERE action LIKE 'site-%' OR action LIKE 'relay-site-%' ORDER BY id",
+            (),
+        )
+        .await
+        .unwrap();
+    let resource = format!("site/{id}");
+    let member = format!("relay/{RELAY_A}/site/{id}");
+    for (action, resource) in [
+        ("site-created", resource.clone()),
+        ("site-created", format!("site/{}", sites[0].id)),
+        ("relay-site-assigned", member.clone()),
+        ("site-renamed", resource.clone()),
+        ("relay-site-unassigned", member),
+        ("site-deleted", resource),
+    ] {
+        let row = audit.next().await.unwrap().unwrap();
+        assert_eq!(row.get::<String>(0).unwrap(), "despot");
+        assert_eq!(row.get::<String>(1).unwrap(), action);
+        assert_eq!(row.get::<String>(2).unwrap(), resource);
+    }
+    assert!(audit.next().await.unwrap().is_none());
+}
+
+#[tokio::test]
 async fn fleet_reports_presence_and_ages_status_using_the_configured_heartbeat() {
     let temp = tempdir().unwrap();
     let (store, _) = Storage::open(temp.path(), false).await.unwrap();
@@ -1211,6 +1389,48 @@ async fn fleet_reports_presence_and_ages_status_using_the_configured_heartbeat()
     };
     let unknown = page().await;
     assert!(unknown.contains("Unknown") && !unknown.contains(">Missing</small>"));
+    assert!(unknown.contains("Pending content <strong>0</strong> · Pending settings <strong>1</strong>"));
+    let (config, _) = application_policy(&store, 1).await;
+    let content = super::create(&store, "Moon Gallery hours", "Fictional hours").await;
+    let revision = super::assign(&store, RELAY_A, content.id).await.revision;
+    publication(&store, "set").await;
+    assert!(
+        page()
+            .await
+            .contains("Pending content <strong>1</strong> · Pending settings <strong>1</strong>")
+    );
+    assert!(
+        mqtt::ingest(&store, &super::accepted_report(RELAY_A, revision))
+            .await
+            .unwrap()
+    );
+    let config_report = ConfigReported {
+        v: 1,
+        relay: RELAY_A,
+        observed_ms: Some(5),
+        settings: managed::Accepted {
+            revision: Some(config.revision),
+            refused: None,
+        },
+        displays: managed::Accepted::default(),
+        wifi: managed::WifiSource::Central,
+        ssid: None,
+    };
+    assert!(
+        mqtt::ingest(
+            &store,
+            &message("config/reported", managed::encode(&config_report).unwrap(), false)
+        )
+        .await
+        .unwrap()
+    );
+    assert!(
+        page()
+            .await
+            .contains("Pending content <strong>0</strong> · Pending settings <strong>0</strong>")
+    );
+    let new_content = super::create(&store, "Moon Gallery notice", "Fictional notice").await;
+    super::assign(&store, RELAY_A, new_content.id).await;
     let mut status: RelayStatus = managed::decode(
         br#"{"v":1,"relay":"001122334455","mode":"managed",
           "model":"Wio-LR2021","firmware":"1.3.2","build":"fixture-build","uptime_s":500,"displays":0}"#,
@@ -1261,6 +1481,8 @@ async fn fleet_reports_presence_and_ages_status_using_the_configured_heartbeat()
     );
     let current = page().await;
     assert!(current.contains("Transition observed") && !current.contains(">Missing</small>"));
+    assert!(current.contains("Pending content <strong>1</strong> · Pending settings <strong>1</strong>"));
+    assert!(current.contains("New revision awaiting publication"));
 }
 
 #[tokio::test]
@@ -1348,7 +1570,9 @@ async fn display_deadline_follows_confirmed_policy_until_adoption_and_retirement
     report.observed_ms = Some(2000);
     report.settings.local = 0;
     assert!(send(&report, false).await);
-    assert!(read("/fleet").await.contains("data-utc-ms=\"41000\""));
+    let fleet = read("/fleet").await;
+    assert!(fleet.contains("data-utc-ms=\"41000\""));
+    assert!(fleet.contains("Missing signs <strong>1</strong>"));
     report.observed_ms = Some(3000);
     report.power = Some(PowerSource::Battery);
     assert!(send(&report, false).await);
@@ -1395,7 +1619,9 @@ async fn display_deadline_follows_confirmed_policy_until_adoption_and_retirement
     let response: PairingReply =
         value(device_json(&api, "displays/pending", Some(&credentials.device_token), &pending).await).await;
     assert_eq!(response.state, Decision::Rejected);
-    assert!(!read("/fleet").await.contains("data-utc-ms=\"22000\""));
+    let fleet = read("/fleet").await;
+    assert!(!fleet.contains("data-utc-ms=\"22000\""));
+    assert!(fleet.contains("Missing signs <strong>0</strong>"));
     let detail = read(&relay_path).await;
     assert!(detail.contains(">Retired</h3>") && detail.contains(&status_path));
     assert!(!detail.contains(">Missing</span>"));

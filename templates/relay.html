@@ -6,6 +6,7 @@
     <div class="row">
       <h1>Relay <span class="device-id">{{ id }}</span></h1>
       <nav class="section-links" aria-label="On this page">
+        <a href="#site">Site</a>
         <a href="#default-content">Default content</a>
         <a href="#delivery">Delivery</a>
         <a href="#policy">Policy</a>
@@ -18,6 +19,25 @@
       </nav>
     </div>
   </header>
+  <section class="panel" id="site" aria-labelledby="site-title">
+    <h2 id="site-title">Site</h2>
+    {% if sites %}
+    <form class="compact-form" method="post" action="/manage/relays/{{ id }}/site">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Fleet group
+        <select name="site_id">
+          <option value=""{% if not site_id %} selected{% endif %}>Unassigned</option>
+          {% for site in sites %}
+          <option value="{{ site.id }}"{% if site_id == site.id %} selected{% endif %}>{{ site.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button type="submit">Save site</button>
+    </form>
+    {% else %}
+    <p>Unassigned. <a href="/sites">Create a site</a> to group this relay in Fleet.</p>
+    {% endif %}
+  </section>
   <section class="panel" id="default-content" aria-labelledby="default-title">
     <h2 id="default-title">Default content</h2>
     {% if content_entries %}

@@ -103,6 +103,7 @@ impl Journal {
 #[derive(Debug, Serialize)]
 pub struct RelayRow {
     pub relay: DeviceId,
+    pub site_id: Option<i64>,
     pub model: String,
     pub firmware: String,
     pub build: Option<String>,
@@ -164,7 +165,7 @@ impl Database {
         let mut rows = self
             .connection
             .query(
-                "SELECT relay_id, model, firmware, fenced, epoch, build FROM managed_relays ORDER BY relay_id",
+                "SELECT relay_id, model, firmware, fenced, epoch, build, site_id FROM managed_relays ORDER BY relay_id",
                 (),
             )
             .await?;
@@ -175,6 +176,7 @@ impl Database {
             let revoked = self.journal.revoked.get(&id).filter(|(r, _)| r.epoch > epoch);
             entries.push(RelayRow {
                 relay: id,
+                site_id: row.get(6)?,
                 model: row.get(1)?,
                 firmware: row.get(2)?,
                 build: row.get(5)?,

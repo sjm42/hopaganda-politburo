@@ -13,6 +13,8 @@ devices and change assignments. The example site is North Gallery, with an Entra
 4. Let the relay finish enrollment and reconnect. Open its Politburo page and check **Broker availability**
    and **Relay delivery**. If it stays pending, check the device URL, the relay clock and its connection
    diagnostics. [Deployment and commissioning](deployment.md#enrollment-and-backup-commissioning)
+5. Create **North Gallery** under **Sites** if needed, then select it under **Site** on the relay page and
+   save. Use **Unassigned** to remove a relay from a site. A site must be empty before you can delete it.
 
 ## Pair and name the Entrance sign
 
@@ -53,4 +55,5 @@ devices and change assignments. The example site is North Gallery, with an Entra
 3. Check in as usual, then verify the relay's revision check, broker session, delivery and display check-ins in
    Politburo. Keep the failed unit off the network if it returns to service in a repair lab.
 4. For a stolen relay or compromised credentials, provision a fresh identity and pair its displays again.
+   Assign the replacement to the site on its relay page.
    [Replacement and archive handling](deployment.md#local-and-host-recovery)

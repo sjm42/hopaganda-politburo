@@ -395,8 +395,9 @@ impl Database {
         .await?;
         tx.execute(
             "INSERT OR REPLACE INTO managed_relays
-             (relay_id, model, firmware, build, device_hash, mqtt_hash, epoch, fenced, settings, display_defaults)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9)",
+             (relay_id, model, firmware, build, device_hash, mqtt_hash, epoch, fenced, settings, display_defaults,
+              site_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, (SELECT site_id FROM managed_relays WHERE relay_id=?1))",
             params![
                 relay.clone(),
                 pending.model.clone(),

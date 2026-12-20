@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Let the despot manage sites and relay assignments with an audit trail. Group Fleet by site and count missing signs
+  and relays with pending content or settings.
+
 - Use the protocol crate for relay time-zone and Wi-Fi validation and for completing BLE settings.
 
 - Add an operating manual and a database-only restore procedure. Document the pilot broker Will ACL gap.
