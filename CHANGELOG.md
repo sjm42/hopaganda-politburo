@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Save content behind a compressing proxy. nginx with gzip weakens the ETag, and the editor now sends it back
+  strong, so saves no longer fail with "Someone saved a newer version".
+
 ## 1.0.0 (2026-12-21)
 
 - Give Fleet details the full table width and show the content preview at up to 800 px with smooth scaling.

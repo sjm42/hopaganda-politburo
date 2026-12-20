@@ -31,7 +31,9 @@ async function api(url, options = {}) {
 
 function write(form, method, value, etag) {
   const headers = {"Content-Type": "application/json", "X-CSRF-Token": form.elements.csrf.value};
-  if (etag) headers["If-Match"] = etag;
+  // A compressing proxy such as nginx with gzip weakens the ETag. The tag still names the exact version, so send it
+  // back strong: Politburo compares If-Match strongly and would otherwise refuse every save.
+  if (etag) headers["If-Match"] = etag.replace(/^W\//, "");
   return {method, headers, body: JSON.stringify(value)};
 }
 
