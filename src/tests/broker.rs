@@ -1,5 +1,5 @@
 use std::{
-    net::TcpListener,
+    net::{SocketAddr, TcpListener},
     path::PathBuf,
     process::{Child, Command, Stdio},
     time::Duration,
@@ -60,10 +60,10 @@ rules = [
         for id in [RELAY_A, RELAY_B] {
             rules += &format!(
                 r#"
-    ["allow", {{ user = "{id}", clientid = "hopaganda-{id}", protocol = 4, password = "{RELAY_PASSWORD}" }}, "connect"],
-    ["allow", {{ user = "{id}", clientid = "hopaganda-{id}" }},
+    ["allow", {{ user = "{id}", clientid = "{id}", protocol = 4, password = "{RELAY_PASSWORD}" }}, "connect"],
+    ["allow", {{ user = "{id}", clientid = "{id}" }},
      "subscribe", [{{ eq = "hopaganda/v1/relay/{id}/set" }}]],
-    ["allow", {{ user = "{id}", clientid = "hopaganda-{id}" }},
+    ["allow", {{ user = "{id}", clientid = "{id}" }},
      "publish", [{{ eq = "hopaganda/v1/relay/{id}/reported" }}]],
 "#
             );
@@ -196,7 +196,7 @@ http_bearer_token = "{token}"
 
     async fn subscribe(&self, relay: DeviceId, retained: bool) -> (AsyncClient, EventLoop, Publish) {
         let key = relay.to_string();
-        let (client, mut driver) = AsyncClient::new(self.options(&format!("hopaganda-{key}"), &key, RELAY_PASSWORD), 8);
+        let (client, mut driver) = AsyncClient::new(self.options(&key, &key, RELAY_PASSWORD), 8);
         assert!(matches!(poll(&mut driver).await, Event::Incoming(Packet::ConnAck(_))));
         client.subscribe(mqtt::set_topic(&key), QoS::AtLeastOnce).await.unwrap();
         assert_eq!(
@@ -218,6 +218,116 @@ http_bearer_token = "{token}"
         assert_eq!(publish.topic, mqtt::set_topic(&key));
         (client, driver, publish)
     }
+}
+
+struct Gate1Server {
+    child: Option<Child>,
+    config: PathBuf,
+    device: SocketAddr,
+}
+
+impl Gate1Server {
+    fn new(state: &std::path::Path, broker: &Broker) -> Self {
+        let sockets = [(); 4].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+        let [operator, device, callbacks, management] = sockets.each_ref().map(|socket| socket.local_addr().unwrap());
+        let (cert, key) = write_certificates(state);
+        let password = state.join("fictional-mqtt-password");
+        let token = state.join("fictional-management-token");
+        std::fs::write(&password, CENTRAL_PASSWORD).unwrap();
+        std::fs::write(&token, "1a".repeat(32)).unwrap();
+        let config = state.join("gate1.toml");
+        std::fs::write(
+            &config,
+            format!(
+                r#"
+state_dir = "{}"
+[operator]
+bind = "{operator}"
+certificate = "{}"
+key = "{}"
+[device]
+bind = "{device}"
+certificate = "{}"
+key = "{}"
+[mqtt]
+host = "127.0.0.1"
+port = {}
+client_id = "politburo"
+username = "politburo"
+password_file = "{}"
+ca = "{}"
+[broker_control]
+bind = "{callbacks}"
+management = "{management}"
+management_token_file = "{}"
+"#,
+                state.display(),
+                cert.display(),
+                key.display(),
+                cert.display(),
+                key.display(),
+                broker.port,
+                password.display(),
+                broker.cert.display(),
+                token.display()
+            ),
+        )
+        .unwrap();
+        Self {
+            child: None,
+            config,
+            device,
+        }
+    }
+
+    async fn start(&mut self) {
+        self.child = Some(
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::broker::gate1_server_child"])
+                .env("POLITBURO_TEST_GATE1_CONFIG", &self.config)
+                .spawn()
+                .unwrap(),
+        );
+        timeout(TIMEOUT, async {
+            loop {
+                assert!(
+                    self.child.as_mut().unwrap().try_wait().unwrap().is_none(),
+                    "Politburo exited during startup"
+                );
+                if TcpStream::connect(self.device).await.is_ok() {
+                    break;
+                }
+                sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("wait for Politburo's device listener");
+    }
+
+    fn stop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+    }
+}
+
+impl Drop for Gate1Server {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+#[tokio::test]
+async fn gate1_server_child() {
+    let Some(path) = std::env::var_os("POLITBURO_TEST_GATE1_CONFIG") else {
+        return;
+    };
+    let config = toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    crate::serve(config).await.unwrap();
 }
 
 impl Drop for Broker {
@@ -259,7 +369,11 @@ async fn drain(store: &Storage) {
 #[ignore = "starts a disposable RMQTT 0.24.0 broker on loopback with generated TLS and fictional static accounts"]
 async fn rmqtt_tls_delivery_and_restart() {
     let dir = tempdir().unwrap();
-    let (store, _) = Storage::open(dir.path(), false).await.unwrap();
+    let (store, owner) = Storage::open(dir.path(), false).await.unwrap();
+    store
+        .call(|db| Box::pin(db.set_password(super::PHC.clone(), false)))
+        .await
+        .unwrap();
     let object = create(&store, "Gallery", "Opening soon").await;
     let original = assign(&store, RELAY_A, object.id).await;
     assign(&store, RELAY_B, object.id).await;
@@ -307,7 +421,7 @@ async fn rmqtt_tls_delivery_and_restart() {
         .unwrap();
     assert_eq!(suback(&mut wire_a).await, [SubscribeReasonCode::Failure]);
     for (client_id, password) in [
-        (format!("hopaganda-{RELAY_A}"), "wrong"),
+        (RELAY_A.to_string(), "wrong"),
         ("fictional-wrong-client-id".into(), RELAY_PASSWORD),
     ] {
         let (_, mut unauthorized) = AsyncClient::new(broker.options(&client_id, &RELAY_A.to_string(), password), 1);
@@ -361,9 +475,17 @@ async fn rmqtt_tls_delivery_and_restart() {
         object.operation
     );
 
+    // Lose the publisher and database owner while the coalesced edit is still pending.
+    central.shutdown().await;
+    drop(store);
+    owner.await.unwrap();
+
+    let mut server = Gate1Server::new(dir.path(), &broker);
     broker.start().await;
-    drain(&store).await;
+    server.start().await;
     for (id, sim) in [(RELAY_A, &mut a), (RELAY_B, &mut b)] {
+        let (_, wire, _) = broker.subscribe(id, false).await;
+        drop(wire);
         let (_, _wire, publish) = broker.subscribe(id, true).await;
         assert_eq!(
             decode_content(&publish.payload, hopaganda_proto::Target::Relay(id))
@@ -377,9 +499,11 @@ async fn rmqtt_tls_delivery_and_restart() {
         }
     }
 
-    // At this point no publication is pending. A second empty broker is rebuilt from desired state.
+    // Restart the full server process against another empty broker and the same on-disk database.
+    server.stop();
     broker.stop();
     broker.start().await;
+    server.start().await;
     let (_, wire, _) = broker.subscribe(RELAY_A, false).await;
     drop(wire);
     let (_, _wire, rebuilt) = broker.subscribe(RELAY_A, true).await;

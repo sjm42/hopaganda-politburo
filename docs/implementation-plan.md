@@ -15,9 +15,9 @@ The [decision record](decisions.md) settles the design questions and takes prece
 | hopaganda | Public introduction and operator guides. |
 | hopaganda-proto | Bounded v1 Content and Report codecs, managed revision comparison, JSON, BLE link and display settings record. Phase 0 contracts reviewed: `managed` module (feature `json`), device HTTPS interface, managed MQTT payloads, BLE managed flag (reserved), relay managed-mode states. |
 | hopaganda-render | Shared typed-document renderer, E1002 profile, optional PNG and build-time branding. |
-| hopaganda-relay | Standalone relay 1.2.2 plus the USER button fix and recovery AP exit. Its portable core (`Relay<S>` over the `Store` trait, `Relay::mqtt`) builds and tests on Linux. |
+| hopaganda-relay | Standalone relay 1.2.2 with a Linux portable core and a completed on-board TLS trial. Managed mode starts in phase 2. |
 | hopaganda-display | Display 1.1.2: bonded BLE check-in, relay settings with local fields, maintenance on request, resumable BLE firmware. |
-| hopaganda-politburo | Phase 1A implemented: TLS 1.3 listeners, despot login, content API, Turso storage, durable outbox, portable relay simulations and an opt-in RMQTT TLS test. |
+| hopaganda-politburo | Phases 1A and 1B implemented. Linux TLS delivery, restart recovery, and managed broker callbacks have passed. |
 
 Standalone hardware checks that managed mode builds on have passed: settings handover, maintenance on request,
 replacement restore with identity takeover, and factory reset. Open: the display's 3.5 V low-battery rule and
@@ -34,8 +34,8 @@ a reproducer.
 | Lane | Repository | Starts | Depends on |
 |---|---|---|---|
 | A · Contracts | hopaganda-proto | Now | Decisions only |
-| B · Central service | hopaganda-politburo | Phase 1A done; 1B now | Existing v1 Content and Report; lane A contracts |
-| C · Relay firmware | hopaganda-relay | Now, with the TLS trial | Lane A before managed mode |
+| B · Central service | hopaganda-politburo | Phases 1A and 1B done | Existing v1 Content and Report and lane A contracts |
+| C · Relay firmware | hopaganda-relay | TLS trial done. Phase 2 next | Lane A before managed mode |
 | D · Display firmware | hopaganda-display | Phase 2 | Lane A's BLE managed flag |
 
 During phase 0, lane A adds to `hopaganda-proto` without changing existing public APIs, so lanes B and C keep
@@ -94,7 +94,7 @@ start phase 2. A contract change after gate 0 goes through lane A with updated v
   load target as an explicit ignored test.
 - Integration tests against a disposable local broker are explicit and ignored by default.
 
-### 1B · Device interface and managed topics (lane B, after gate 0)
+### 1B · Device interface and managed topics (lane B, done)
 
 Use `managed::decode` and `managed::encode` for JSON device bodies and MQTT records. Use the shared
 `managed::Availability` codec for bare ASCII presence and the v1 Postcard codec for content and its acceptance.
@@ -133,26 +133,45 @@ Stream archive and firmware bytes in their original formats. Ask lane A for shar
   test client built on the `managed` types: enroll, collect, confirm, receive config and displays, report, submit
   pairings, upload a backup, fetch firmware, get fenced. Include a revoke and a database restore with journal replay.
 
-### 1C · Relay TLS trial (lane C, starts now)
+### 1C · Relay TLS trial (lane C, done)
 
-Use ESP-IDF's mbedTLS with TLS 1.3 for both connections: ESP-MQTT and `esp_http_client`. Keep the trial out of
-the normal standalone paths. Connect to a stock RMQTT broker and confirm TLS 1.3 in a handshake capture. Make one
-HTTPS request to a self-signed endpoint with the first certificate captured in a verification callback. Put mbedTLS
-buffers in PSRAM. Require SNTP before opening either connection. Record internal heap, PSRAM, the largest free
-block and stack margins while a BLE firmware transfer runs. Treat a BLE controller assert as a failure.
-[Relay TLS spec](https://github.com/sjm42/hopaganda-relay/blob/master/notes/firmware-design.md#managed-tls-and-psram-implementation-spec)
+On the Wio-LR2021, ESP-MQTT and device HTTPS negotiated TLS 1.3. The relay verified the leaf pin, hostname
+and validity dates. Sixty pinned HTTPS requests during a BLE firmware transfer succeeded without a controller
+assert. Pinned relay OTA and MQTT recovery after broker outages also passed on the board. The trial records
+the PSRAM placement and the measured internal heap and stack headroom.
+[Relay TLS trial results at acf408a](https://github.com/sjm42/hopaganda-relay/blob/acf408a457d7c50a027964b248d506689a86f56d71b36f9329d338c2b8d9f2a7/notes/firmware-design.md#tls-trial-results-2026-12-20)
 
-**Gate 1:** Politburo publishes content to simulated relays through a TLS broker and survives restarts. The relay
-completes both TLS connections on the board with recorded headroom.
+### Gate 1 · Passed on 2026-12-20
+
+On Linux with local RMQTT 0.24.0, Politburo published retained QoS 1 content over TLS to two portable relay
+simulators. It coalesced edits made while RMQTT was down. A Politburo child process reopened the database
+and delivered the newest content after the broker restarted. After terminating that process and restarting
+the broker again, a fresh Politburo process rebuilt the retained bytes from the same database. Relay A
+recognized the replay. The real callback test also passed managed enrollment, ACL denial and revocation.
+Lane C supplied the separate board evidence for both TLS connections and the OTA path.
+
+```bash
+cargo test --locked rmqtt_tls_delivery_and_restart -- --ignored --nocapture
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test --locked
+cargo test --locked --offline -- --ignored
+```
+
+The targeted restart test passed. Formatting and Clippy passed. The normal suite passed 18 tests with
+3 ignored. The explicit ignored run passed all 3 tests, including the 20-relay, 100-display fleet simulation.
+The firmware test checked HTTP/1.1 framing on 200 and 206 and rejected out-of-scope digests.
 
 ## Phase 2 · Managed mode on hardware (lanes B, C, D)
 
 - **Relay (C):** managed state machine and persistence, enrollment client with certificate pin, credential storage,
   intake of `config` and `displays`, pending display pairings over HTTPS, status republish on every connect, locks
   on local authoring and policy writes, staged Wi-Fi changes with revert, mapping from central content revision to
-  BLE offer revision and fingerprint, automatic backup upload. Firmware from Politburo over device HTTPS with the
-  pinned certificate (`esp_http_client` `server_certificate`): fetch and verify the display package and offer it
-  over BLE; stream the relay image into the inactive slot, restart at a quiet moment, report rollback. Diagnostics,
+  BLE offer revision and fingerprint, automatic backup upload. When switching to managed mode, change the
+  MQTT client ID from the standalone form to the bare relay ID specified by the contract.
+  For firmware downloads, the relay pins the leaf certificate SHA-256 in an mbedTLS verification callback.
+  HTTPS OTA with a pin already works on the board. Fetch and verify the display package and offer it over BLE.
+  Stream the relay image into the inactive slot, restart at a quiet moment and report rollback. Diagnostics,
   emergency connectivity repair, OTA by URL in the recovery AP and local archive restore stay available.
 - **Display (D):** feature 128 and the managed flag: drop and lock local values, lock the settings page, report an
   empty local-field mask. Lanes A, C and D enable flag 4 in the codec together, with vectors. Ship it to every
