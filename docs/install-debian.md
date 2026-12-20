@@ -5,6 +5,88 @@ with a TLS-only listener. Use a broker DNS name and a PEM certificate chain and 
 broker trust through enrollment. The device HTTPS certificate and the operator HTTPS certificate are separate
 deployment inputs.
 
+## Configure UFW
+
+Apply the firewall before starting Politburo or RMQTT. This is the inbound port layout for the example
+configuration and the broker setup in this runbook. If you change a listener port, use the actual port in UFW
+and in any VM-provider firewall or router port forward.
+
+| TCP port | Listener | Where to allow it |
+|---|---|---|
+| 22 or your SSH port | SSH | Your management IP or VPN subnet |
+| 8444 | Device HTTPS | Relay networks |
+| 8883 | RMQTT over TLS | Relay networks |
+| 8443 | Operator HTTPS | Loopback by default. Use an SSH tunnel or bind to a private management address. |
+| 9090, 6060, 5363 | Politburo callbacks, RMQTT management and RMQTT RPC | Loopback only |
+| 1883 | Plaintext MQTT | Closed |
+
+Keep the VM console available and leave your current SSH session open. In an SSH shell,
+`printf '%s\n' "$SSH_CONNECTION"` shows the client address in the first field and the VM's SSH port in the
+fourth. Use the source address the VM sees, which may be your VPN, bastion or NAT address. Replace the example
+CIDRs below. Use a single host address with `/32` for IPv4 or `/128` for IPv6 if only one address needs access.
+
+```bash
+sudo apt-get update
+sudo apt-get install -y ufw
+sudo ufw status verbose
+grep '^IPV6=' /etc/default/ufw
+```
+
+Keep `IPV6=yes` in `/etc/default/ufw` so UFW also filters IPv6. The supplied device and MQTT listeners use IPv4.
+If you add IPv6 listeners, add the corresponding IPv6 source rules and test them before publishing AAAA records.
+On a fresh VM UFW should be inactive. If it is already active, inspect its rules and confirm SSH access before
+changing the default policy.
+
+```bash
+ADMIN_CIDR=192.0.2.10/32      # Replace with the SSH client or management network.
+SSH_PORT=22                   # Replace with the port sshd listens on in the VM.
+RELAY_CIDR=198.51.100.0/24    # Replace with the relay site's public egress or VPN subnet.
+
+sudo ufw allow in proto tcp from "$ADMIN_CIDR" to any port "$SSH_PORT" comment 'SSH management'
+sudo ufw default deny incoming
+sudo ufw default allow outgoing
+sudo ufw allow in proto tcp from "$RELAY_CIDR" to any port 8444 comment 'Politburo device HTTPS'
+sudo ufw allow in proto tcp from "$RELAY_CIDR" to any port 8883 comment 'RMQTT TLS'
+sudo ufw show added
+```
+
+Repeat the two relay rules for each relay network. If relays have changing public addresses and need direct
+Internet access, use `RELAY_CIDR=0.0.0.0/0` for those two rules. Keep SSH restricted to your management sources.
+Keep the operator listener on `127.0.0.1:8443` for SSH tunneling. If using a management VPN for direct access
+instead, set `[operator].bind` to the VM's VPN address on 8443 and add an allow rule for TCP 8443 from that VPN
+subnet only. Keep the three broker control listeners bound to loopback.
+
+Review the rules, enable UFW, then establish a **new** SSH session from the permitted network before closing
+the current one. If you lose SSH access, use the VM console to correct the rule or run `sudo ufw disable` and
+correct it before re-enabling.
+
+```bash
+sudo ufw enable
+sudo ufw status verbose
+sudo ufw status numbered
+```
+
+For the default operator binding, run this from your workstation, using your SSH host and port. Open
+`https://localhost:8443` if the operator certificate covers `localhost` and your browser trusts it. If the
+certificate uses a DNS name, resolve that name to `127.0.0.1` on your workstation and use it in the URL.
+
+```bash
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8443:127.0.0.1:8443 -p 22 ops@politburo.example.test
+```
+
+After both services start, check their bind addresses on the VM.
+
+```bash
+sudo ss -ltnp '( sport = :8443 or sport = :8444 or sport = :8883 or sport = :9090 or sport = :6060 or sport = :5363 or sport = :1883 )'
+```
+
+From a relay network, verify device HTTPS with
+`curl --fail --cacert /path/to/device-fullchain.pem https://device.example.test:8444/health` and run the
+[broker TLS check](#start-and-verify-the-broker). From outside the management network, confirm TCP 8443,
+9090, 6060, 5363 and 1883 are unreachable at the VM's network address. If you restricted relay sources,
+also check that 8444 and 8883 are unreachable from a network outside that allowlist.
+[Debian UFW manual](https://manpages.debian.org/trixie/ufw/ufw.8.en.html)
+
 ## Build and set up Politburo
 
 Build from the Politburo checkout with `hopaganda-proto`, `hopaganda-render` and `hopaganda-relay` checked out

@@ -16,9 +16,10 @@ mode still requires the coordinated firmware rollout.
    Give each a service identity and
    persistent storage for database, certificates and backups. Keep the application database and broker control
    endpoints off public listeners.
-2. Give device HTTPS a stable DNS name and configured nonstandard TCP port, for example 8443. Bind operator
-   HTTPS separately and allow access from the operators' management network. Give the shared MQTT listener a
-   stable DNS name and TLS port, normally 8883. Test DNS, time, MQTT and device HTTPS from a relay network.
+2. Give device HTTPS a stable DNS name and configured TCP port, 8444 in the example. Bind operator HTTPS
+   separately on 8443 for access through a tunnel or management network. Give MQTT a stable DNS name and TLS
+   port, normally 8883. Test DNS, time, MQTT and device HTTPS from a relay network.
+   [Debian UFW setup](install-debian.md#configure-ufw)
 3. Put request size, concurrency, time and rate limits on public routes. New enrollment requests are closed by
    default and accepted for 15 minutes after the despot opens enrollment. This gates the application route only.
    The device listener and its authenticated backup and recovery routes keep running. Device credentials scope
