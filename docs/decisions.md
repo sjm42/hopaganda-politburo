@@ -30,6 +30,7 @@ company. The pilot itself is smaller. Use 20 relays and 100 displays as the host
   relay's topics by the broker. Backup archives still go over HTTPS.
 - Politburo owns, per relay:
   - the relay's infrastructure Wi-Fi profiles,
+  - the relay's time zone, hostname, NTP server, OLED timeout and reporting intervals,
   - the relay's admin token,
   - the display admin token,
   - display names (hostnames),
@@ -46,7 +47,8 @@ company. The pilot itself is smaller. Use 20 relays and 100 displays as the host
   3. It reports the outcome.
 - An emergency repair through the recovery AP is reported to Politburo as a local network override. The despot
   adopts it into the central settings or replaces it. The staged rule still protects the relay.
-- When a relay enrolls, it offers its current display names, Wi-Fi profiles and token hashes. The despot can import
+- When a relay enrolls, it offers its current display names, Wi-Fi profiles, token hashes, time zone, hostname, NTP
+  server and OLED timeout. The despot can import
   them as the initial central values.
 - Device credentials:
   - a random 32-byte bearer token for device HTTPS,
@@ -107,3 +109,30 @@ same evidence and it does not move a sign's last-seen time.
 - Relays offer TLS 1.3, so managed MQTT negotiates TLS 1.3. TLS 1.2 under rustls offers only forward-secret AEAD
   suites. A handshake capture on the VM shows the negotiated version, as in the
   [runbook](install-debian.md#start-and-verify-the-broker).
+
+## Contract review (gate 0)
+
+Taken on 2026-12-20 when reviewing the phase 0 contracts in
+[device-api.md](https://github.com/sjm42/hopaganda-proto/blob/master/docs/device-api.md),
+[mqtt.md](https://github.com/sjm42/hopaganda-proto/blob/master/docs/mqtt.md#managed-pilot),
+[link.md](https://github.com/sjm42/hopaganda-proto/blob/master/docs/link.md#display-settings) and
+[enrollment.md](https://github.com/sjm42/hopaganda-proto/blob/master/docs/enrollment.md#managed-mode-states-draft).
+
+- **Firmware comes from Politburo** for relays and displays. Politburo stores the files and names, in each relay's
+  `relay/R/config`, the display package to offer and the relay image to run. The relay fetches both over device
+  HTTPS with its pinned certificate and device token, checks size and SHA-256, and installs the relay image
+  whatever its version, so Politburo can roll back. An image that does not confirm itself after restart is rolled
+  back by the bootloader and reported; the relay does not retry that file. Local OTA by URL remains only in the
+  recovery AP, for repair.
+- **Revoked or outage.** The broker refuses every login while Politburo is down, so refused MQTT credentials alone
+  are an outage. After 10 minutes of refusals the relay asks the device listener; only its refusal of the device
+  token means revoked.
+- **Decommissioning** is a local action with the admin token and a typed confirmation. The relay keeps content,
+  displays and bonds, stops sending the managed flag and unlocks local authoring. Politburo is not told; the
+  despot revokes or removes the relay there.
+- **Staged Wi-Fi** reverts after 10 minutes without reaching the broker.
+- **Restoring a standalone archive** returns the relay to standalone. Local administrators with the admin token and
+  physical access are trusted; the despot sees the status change.
+- **A pending enrollment lives in RAM.** A reboot abandons it and leaves the previous mode.
+- **Displays unlock** their settings at the first check-in without the managed flag.
+- **Reporting intervals** are central: heartbeat 10–3600 s, telemetry 60–86400 s.

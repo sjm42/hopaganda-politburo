@@ -20,7 +20,7 @@ continues to talk to its bound relay.
 | Associations | Approved displays per relay with their names, under their own revision |
 | Publication | Latest pending operation per relay topic, including retained deletions, with a generation for acknowledgement |
 | Delivery | Latest relay acceptance and per-sign storage/application evidence, observation time and latest revision-specific error |
-| Firmware baseline | Expected version by product and hardware model. Optional build ID for a pinned build. |
+| Firmware | Stored display packages and relay images by SHA-256, size, product, model and version. The file each relay offers its displays and the image it runs, as part of its settings revision. |
 | Archived relay backup | Relay ID, upload time, archive format/firmware, size and digest, with the original archive stored separately |
 | Audit | Actor, action, resource ID, revision and time. Keep credential values and full payloads out of operational logs. |
 
@@ -41,7 +41,7 @@ relay. Keep per-display assignments and per-display settings overrides outside t
 | Channel | Jobs |
 |---|---|
 | MQTT over TLS | Retained content, operational settings including Wi-Fi credentials and token hashes, approved associations, device presence, delivery and configuration reports. Explicit small, typed commands can be added later with IDs and expiry. |
-| Device HTTPS on a configured nonstandard port | Enrollment and approval, credential issue, pending display pairings, automatic relay backup uploads and the revision check after a restore. Future firmware downloads also belong here. |
+| Device HTTPS on a configured nonstandard port | Enrollment and approval, credential issue, pending display pairings, automatic relay backup uploads, the revision check after a restore and firmware downloads for relays and their displays. |
 | Operator HTTPS on a separate port | Despot GUI, pending enrollment approval, operator API and archive retrieval. Exposure beyond the management network is optional. |
 | BLE | Physical pairing, settings, content, firmware and status between each relay and its own signs |
 
@@ -224,8 +224,9 @@ Retained status is previous evidence and does not advance last-seen time. A devi
 pixels without a new panel cycle. Use a matching reported applied fingerprint when available to distinguish
 equivalent pixels from an actual content mismatch.
 
-The firmware baseline is an operator-selected known-good release, with an optional exact build requirement.
-Firmware reporting and the summary are read-only with respect to the device updater.
+The despot assigns firmware per relay: the relay image and the display package it offers. Status compares each
+device's reported version with that assignment and shows the relay's package state (fetching, ready, pending,
+running, invalid or rolled back). [Firmware packages](https://github.com/sjm42/hopaganda-proto/blob/master/docs/device-api.md#firmware-packages)
 
 ## Retire a sign
 
@@ -302,4 +303,4 @@ off the network, and that is the operator's responsibility. For theft, revoke, e
 displays again. A restored relay compares its accepted revisions with Politburo and adopts the current retained
 state. Local restore cannot edit the central assignment.
 
-Managed firmware distribution is a later milestone.
+Firmware for managed relays and their displays comes from Politburo over device HTTPS.

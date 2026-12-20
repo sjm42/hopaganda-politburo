@@ -116,8 +116,10 @@ independently of Politburo under ordinary infrastructure backup controls.
    bridge the change, book physical access before rolling out that site. Use the existing sign maintenance Wi-Fi
    or USB procedure when BLE is unavailable. The network team can reach the relay Wi-Fi and arrange physical
    access to the signs. Confirm the sign's maintenance reachability during the rehearsal.
-3. Use the relay's local web GUI to install the new relay firmware. Verify its TLS and sign check-ins, then verify
-   the sign's reported firmware, adopted settings and a physically applied content revision. Roll back only to a
+3. Install the first managed-capable relay firmware through the relay's local web GUI before enrollment. After
+   that, upload firmware to Politburo and assign it per relay: the relay image and the display package. Roll out to
+   one relay first. Verify its TLS and sign check-ins, then the sign's reported firmware, adopted settings and a
+   physically applied content revision. Roll back only to a
    known compatible pair that preserves managed restrictions, or take the unit out of managed service first.
    [Sign maintenance procedure](https://github.com/sjm42/hopaganda-display/blob/master/docs/bring-up.md)
 
