@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Document Debian UFW rules for relay traffic, private operator access and loopback broker control.
+- Document Debian UFW rules for relay traffic, private operator access and loopback broker control, including
+  how to add the relay rules to an active firewall.
 
 - Let the despot manage sites and relay assignments with an audit trail. Group Fleet by site and count missing signs
   and relays with pending content or settings.

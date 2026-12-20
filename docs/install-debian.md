@@ -20,6 +20,33 @@ and in any VM-provider firewall or router port forward.
 | 9090, 6060, 5363 | Politburo callbacks, RMQTT management and RMQTT RPC | Loopback only |
 | 1883 | Plaintext MQTT | Closed |
 
+### Add Politburo to an existing UFW policy
+
+On a VM where UFW is already active, keep the current SSH rules and default policies. Review the
+incoming policy and existing rules first. The source restrictions below assume unmatched inbound
+traffic is denied. Use the actual listener ports and the source address or subnet the VM sees for
+each relay site, such as its VPN subnet or public NAT address.
+
+```bash
+sudo ufw status verbose
+sudo ufw status numbered
+
+RELAY_CIDR=198.51.100.0/24    # Replace with the relay site's source subnet.
+DEVICE_PORT=8444              # Match [device].bind in Politburo.
+MQTT_TLS_PORT=8883            # Match the RMQTT TLS listener address.
+
+sudo ufw allow in proto tcp from "$RELAY_CIDR" to any port "$DEVICE_PORT" comment 'Politburo device HTTPS'
+sudo ufw allow in proto tcp from "$RELAY_CIDR" to any port "$MQTT_TLS_PORT" comment 'RMQTT TLS'
+sudo ufw status numbered
+```
+
+Repeat the two allow rules for each relay subnet. UFW applies new rules immediately. Check for any
+earlier matching rule that would override the new ones, then run the
+[reachability checks](#verify-firewall-access). Keep operator HTTPS private and broker control on loopback.
+[Debian UFW manual](https://manpages.debian.org/trixie/ufw/ufw.8.en.html)
+
+### Enable UFW on a fresh VM
+
 Keep the VM console available and leave your current SSH session open. In an SSH shell,
 `printf '%s\n' "$SSH_CONNECTION"` shows the client address in the first field and the VM's SSH port in the
 fourth. Use the source address the VM sees, which may be your VPN, bastion or NAT address. Replace the example
@@ -34,8 +61,7 @@ grep '^IPV6=' /etc/default/ufw
 
 Keep `IPV6=yes` in `/etc/default/ufw` so UFW also filters IPv6. The supplied device and MQTT listeners use IPv4.
 If you add IPv6 listeners, add the corresponding IPv6 source rules and test them before publishing AAAA records.
-On a fresh VM UFW should be inactive. If it is already active, inspect its rules and confirm SSH access before
-changing the default policy.
+If UFW is already active, use the [existing-policy procedure](#add-politburo-to-an-existing-ufw-policy) above.
 
 ```bash
 ADMIN_CIDR=192.0.2.10/32      # Replace with the SSH client or management network.
@@ -65,6 +91,8 @@ sudo ufw enable
 sudo ufw status verbose
 sudo ufw status numbered
 ```
+
+### Verify firewall access
 
 For the default operator binding, run this from your workstation, using your SSH host and port. Open
 `https://localhost:8443` if the operator certificate covers `localhost` and your browser trusts it. If the
