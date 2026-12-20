@@ -6,6 +6,7 @@
   <title>{% block title %}Hopaganda Politburo{% endblock title %}</title>
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
   <link rel="stylesheet" href="/assets/operator.css">
+  {% block scripts %}{% endblock scripts %}
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -24,6 +25,7 @@
     {% if navigation %}
     <nav class="tabs" aria-label="Operator navigation">
       <a href="/"{% if navigation == "overview" %} aria-current="page"{% endif %}>Overview</a>
+      <a href="/content"{% if navigation == "content" %} aria-current="page"{% elif navigation == "content-editor" %} aria-current="true"{% endif %}>Content</a>
       <a href="/manage"{% if navigation == "relays" %} aria-current="page"{% elif navigation == "relay-detail" %} aria-current="true"{% endif %}>Relay management</a>
     </nav>
     {% endif %}

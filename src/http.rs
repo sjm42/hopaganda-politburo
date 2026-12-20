@@ -37,6 +37,8 @@ pub fn operator(storage: Storage, auth: Auth, setup: Option<crate::operator::Set
         ("manage.html", include_str!("../templates/manage.html")),
         ("relay.html", include_str!("../templates/relay.html")),
         ("firmware.html", include_str!("../templates/firmware.html")),
+        ("content.html", include_str!("../templates/content.html")),
+        ("content-edit.html", include_str!("../templates/content-edit.html")),
     ])?;
     let state = Operator {
         storage,
@@ -47,6 +49,7 @@ pub fn operator(storage: Storage, auth: Auth, setup: Option<crate::operator::Set
     let api = Router::new()
         .route("/api/v1/session", get(session_info))
         .route("/api/v1/content", post(create))
+        .route("/api/v1/content/preview.png", post(preview_draft))
         .route("/api/v1/content/{id}", get(inspect).put(replace))
         .route("/api/v1/content/{id}/preview.png", get(preview))
         .route("/api/v1/relays/{id}/default", put(assign))
@@ -55,6 +58,15 @@ pub fn operator(storage: Storage, auth: Auth, setup: Option<crate::operator::Set
         .route("/", get(home))
         .route("/login", get(login_page).post(login))
         .route("/logout", post(logout))
+        .route(
+            "/assets/content.js",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("../templates/content.js"),
+                )
+            }),
+        )
         .route(
             "/assets/operator.css",
             get(async || {
@@ -97,7 +109,7 @@ async fn operator_headers(request: Request, next: Next) -> Response {
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
-            "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; \
+            "default-src 'none'; style-src 'self'; img-src 'self' blob:; script-src 'self'; connect-src 'self'; form-action 'self'; \
              frame-ancestors 'none'; base-uri 'none'",
         ),
     );
@@ -256,8 +268,26 @@ fn object_response(status: StatusCode, object: Object) -> Result<Response> {
 
 async fn preview(State(app): State<Operator>, Path(id): Path<i64>) -> Result<impl IntoResponse> {
     let object = app.storage.call(move |db| Box::pin(db.object(id))).await?;
+    preview_image(object.operation).await
+}
+
+async fn preview_draft(State(app): State<Operator>, Json(body): Json<json::Strict>) -> Result<impl IntoResponse> {
+    let (_, operation) = input::<Submission>(body)?.into_parts()?;
+    let operation = app
+        .storage
+        .call(move |db| {
+            Box::pin(async move {
+                db.check_content_size(&operation).await?;
+                Ok(operation)
+            })
+        })
+        .await?;
+    preview_image(operation).await
+}
+
+async fn preview_image(operation: hopaganda_proto::Operation<'static>) -> Result<impl IntoResponse> {
     let png = tokio::task::spawn_blocking(move || {
-        let image = content::render_operation(&object.operation)?
+        let image = content::render_operation(&operation)?
             .ok_or(Error::Invalid("remove_override has no standalone preview"))?;
         image.frame.to_png().map_err(|error| Error::Png(Box::new(error)))
     })

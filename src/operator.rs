@@ -22,6 +22,8 @@ use crate::{
     storage::{ImportChoices, MqttIdentity, Policy},
 };
 
+mod author;
+
 #[derive(Clone)]
 pub struct Setup {
     pub broker: MqttIdentity,
@@ -30,6 +32,7 @@ pub struct Setup {
 
 pub fn routes() -> Router<Operator> {
     Router::new()
+        .merge(author::routes())
         .route("/manage", get(index))
         .route("/manage/window", post(window))
         .route("/manage/enrollments/{id}", post(enrollment))
@@ -136,7 +139,7 @@ async fn enrollment(
 
 async fn relay_page(State(app): State<Operator>, Path(id): Path<DeviceId>, headers: HeaderMap) -> Result<Html<String>> {
     let checked = session(&app, &headers)?;
-    let (mut policy, displays, files, mut status) = app
+    let (mut policy, displays, files, mut status, entries, default_content) = app
         .storage
         .call(move |db| {
             Box::pin(async move {
@@ -145,6 +148,8 @@ async fn relay_page(State(app): State<Operator>, Path(id): Path<DeviceId>, heade
                     db.pairing_rows(id).await?,
                     db.firmware_rows().await?,
                     db.observed_rows(id).await?,
+                    db.content_entries().await?,
+                    db.default_content(id).await?,
                 ))
             })
         })
@@ -176,6 +181,8 @@ async fn relay_page(State(app): State<Operator>, Path(id): Path<DeviceId>, heade
     context.insert("no_personal", &no_personal);
     context.insert("displays", &displays);
     context.insert("files", &files);
+    context.insert("content_entries", &entries);
+    context.insert("default_content", &default_content);
     for row in &mut status {
         row["payload_text"] = serde_json::Value::String(serde_json::to_string_pretty(&row["payload"])?);
     }

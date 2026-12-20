@@ -494,3 +494,19 @@ small {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.editor-fields {
+  padding: 0;
+  border: 0;
+}
+
+.content-preview {
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  image-rendering: pixelated;
+}
+
+[data-result]:not(:empty) {
+  margin-top: 12px;
+}

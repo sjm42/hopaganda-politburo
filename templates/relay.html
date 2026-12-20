@@ -1,10 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Relay {{ id }} · Hopaganda Politburo{% endblock title %}
+{% block scripts %}<script src="/assets/content.js" defer></script>{% endblock scripts %}
 {% block content %}
   <header class="page-heading">
     <div class="row">
       <h1>Relay <span class="device-id">{{ id }}</span></h1>
       <nav class="section-links" aria-label="On this page">
+        <a href="#default-content">Default content</a>
         <a href="#policy">Policy</a>
         <a href="#pairings">Pairings</a>
         <a href="#observations">Observations</a>
@@ -12,6 +14,29 @@
       </nav>
     </div>
   </header>
+  <section class="panel" id="default-content" aria-labelledby="default-title">
+    <h2 id="default-title">Default content</h2>
+    {% if content_entries %}
+    <form class="stack" data-content-assignment data-relay="{{ id }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <fieldset class="editor-fields compact-form" disabled>
+        <label>Content
+          <select name="content_id" required>
+            <option value="" disabled{% if not default_content %} selected{% endif %}>Choose content</option>
+            {% for entry in content_entries %}
+            <option value="{{ entry.id }}"{% if default_content == entry.id %} selected{% endif %}>{{ entry.name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <button type="submit" class="primary">Assign default</button>
+      </fieldset>
+      <p data-result role="status"></p>
+      <noscript><p>Enable JavaScript to assign content.</p></noscript>
+    </form>
+    {% else %}
+    <p><a href="/content/new">Create content</a> to assign a default to this relay.</p>
+    {% endif %}
+  </section>
   {% if no_personal %}
   <p class="notice">Displays have no WPA-Personal profile for maintenance Wi-Fi.</p>
   {% endif %}

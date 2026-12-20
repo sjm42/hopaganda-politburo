@@ -93,6 +93,13 @@ pub struct Object {
     pub updated_ms: i64,
 }
 
+#[derive(Serialize)]
+pub struct ContentEntry {
+    id: i64,
+    name: String,
+    version: i64,
+}
+
 impl Object {
     pub fn etag(&self) -> String {
         format!("\"content-{}-{}\"", self.id, self.version)
@@ -223,6 +230,36 @@ impl Database {
 
     pub async fn object(&self, id: i64) -> Result<Object> {
         fetch_object(&self.connection, id).await
+    }
+
+    pub async fn content_entries(&self) -> Result<Vec<ContentEntry>> {
+        let mut rows = self
+            .connection
+            .query("SELECT id, name, version FROM content ORDER BY name, id", ())
+            .await?;
+        let mut entries = Vec::new();
+        while let Some(row) = rows.next().await? {
+            entries.push(ContentEntry {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                version: row.get(2)?,
+            });
+        }
+        Ok(entries)
+    }
+
+    pub async fn default_content(&self, relay: DeviceId) -> Result<Option<i64>> {
+        Ok(required(
+            &self.connection,
+            "SELECT content_id FROM relays WHERE id=?1",
+            [relay.to_string()],
+        )
+        .await?
+        .get(0)?)
+    }
+
+    pub async fn check_content_size(&self, operation: &Operation<'static>) -> Result<()> {
+        validate_size(&self.connection, operation, now_ms()?).await
     }
 
     pub async fn create(&self, name: String, operation: Operation<'static>) -> Result<Object> {
@@ -508,8 +545,13 @@ async fn validate_render(operation: &Operation<'_>) -> Result<()> {
 }
 
 async fn validate(connection: &Connection, operation: &Operation<'static>, at: i64) -> Result<()> {
-    content::payload(DeviceId([0; 6]), next_revision(connection, at).await?, at, operation)?;
+    validate_size(connection, operation, at).await?;
     validate_render(operation).await
+}
+
+async fn validate_size(connection: &Connection, operation: &Operation<'static>, at: i64) -> Result<()> {
+    content::payload(DeviceId([0; 6]), next_revision(connection, at).await?, at, operation)?;
+    Ok(())
 }
 
 async fn next_revision(connection: &Connection, at: i64) -> Result<i64> {

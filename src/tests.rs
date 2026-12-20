@@ -322,7 +322,9 @@ async fn operator_branding_is_embedded_and_served_only_on_operator_port() {
     for directive in [
         "default-src 'none'",
         "style-src 'self'",
-        "img-src 'self'",
+        "img-src 'self' blob:",
+        "connect-src 'self'",
+        "script-src 'self'",
         "form-action 'self'",
     ] {
         assert!(csp.split("; ").any(|entry| entry == directive));
@@ -367,6 +369,27 @@ async fn operator_api_contract() {
         "name":"Lobby", "operation":"set", "template_id":1, "template_revision":1, "values":{"text":"Welcome"}
     });
     let path = "/api/v1/content";
+    let editor = request(&app, "GET", "/content/new", &read, "").await;
+    assert_eq!(editor.status(), StatusCode::OK);
+    let html = String::from_utf8(body(editor).await).unwrap();
+    assert!(html.contains("data-content-editor") && html.contains("data-id=\"\""));
+    let draft_path = "/api/v1/content/preview.png";
+    let draft = request(&app, "POST", draft_path, &write, input.to_string()).await;
+    assert_eq!(draft.status(), StatusCode::OK);
+    assert!(body(draft).await.starts_with(b"\x89PNG\r\n\x1a\n"));
+    let listing = request(&app, "GET", "/content", &read, "").await;
+    assert!(
+        String::from_utf8(body(listing).await)
+            .unwrap()
+            .contains("No content saved.")
+    );
+    let no_csrf = [read[0], write[2]];
+    assert_eq!(
+        request(&app, "POST", draft_path, &no_csrf, input.to_string())
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
     assert_eq!(
         request(&app, "POST", path, &write[1..], input.to_string())
             .await
@@ -386,6 +409,12 @@ async fn operator_api_contract() {
     );
     let mut oversized = input.clone();
     oversized["values"]["text"] = json!("a".repeat(4096));
+    assert_eq!(
+        request(&app, "POST", draft_path, &write, oversized.to_string())
+            .await
+            .status(),
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
     assert_eq!(
         request(&app, "POST", path, &write, oversized.to_string())
             .await
@@ -409,6 +438,12 @@ async fn operator_api_contract() {
     let id = serde_json::from_slice::<Value>(&original).unwrap()["id"]
         .as_i64()
         .unwrap();
+    let listing = request(&app, "GET", "/content", &read, "").await;
+    assert!(
+        String::from_utf8(body(listing).await)
+            .unwrap()
+            .contains(&format!("/content/{id}\">Lobby"))
+    );
     store.call(|db| Box::pin(db.add_relay(RELAY_A))).await.unwrap();
     let assignment_path = format!("/api/v1/relays/{RELAY_A}/default");
     let assignment = json!({ "content_id": id }).to_string();

@@ -188,6 +188,8 @@ The firmware test checked HTTP/1.1 framing on 200 and 206 and rejected out-of-sc
 **Gate 2:** one bench relay and two displays enroll, receive central content and report applied frames, through
 a VM running Politburo and RMQTT from the [runbook](install-debian.md).
 
+Politburo now has a content library, template editor, draft E1002 preview and relay default assignment.
+
 ## Phase 3 · Settings and fleet status
 
 - Central relay settings (time zone, hostname, NTP server, OLED timeout, reporting intervals, Wi-Fi profiles, admin
@@ -196,7 +198,7 @@ a VM running Politburo and RMQTT from the [runbook](install-debian.md).
   the relay's WPA-Personal profiles; warn when that leaves them none.
 - Adoption from the reported fingerprint and empty local-field mask. Use the last confirmed interval for missing-sign
   deadlines until a change is adopted. Test Auto power mode, jitter, stale reports and old local overrides.
-- Editor, E1002 base-frame preview and site-grouped status: missing signs, pending content and settings,
+- Site-grouped status: missing signs, pending content and settings,
   connectivity, firmware versions against the assignment and package state, with observation times and unknowns
   shown as unknown.
   Verify with the simulated fleet.
