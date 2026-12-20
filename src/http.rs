@@ -3,7 +3,7 @@ use std::sync::Arc;
 use axum::{
     Form, Json, Router,
     extract::{DefaultBodyLimit, Extension, Path, Request, State},
-    http::{HeaderMap, HeaderValue, StatusCode, Version, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, Version, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post, put},
@@ -104,6 +104,7 @@ pub fn operator(storage: Storage, auth: Auth, setup: Option<crate::operator::Set
         .merge(crate::operator::routes())
         .with_state(state)
         .layer(DefaultBodyLimit::max(16 * 1024))
+        .layer(middleware::from_fn(sign_in_pages))
         .layer(middleware::from_fn(operator_headers))
         .layer(middleware::from_fn(http_version)))
 }
@@ -122,6 +123,35 @@ async fn operator_headers(request: Request, next: Next) -> Response {
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
     response
+}
+
+/// Pages answer a missing or expired session, as after a restart, with the sign-in page, which returns to the page
+/// afterwards. The API keeps its JSON 401.
+async fn sign_in_pages(request: Request, next: Next) -> Response {
+    let path = request.uri().path().to_owned();
+    let page = request.method() == Method::GET;
+    let response = next.run(request).await;
+    if response.status() != StatusCode::UNAUTHORIZED || path.starts_with("/api/") || path == "/login" {
+        return response;
+    }
+    match local_path(&path).filter(|_| page) {
+        Some(back) if back != "/" => Redirect::to(&format!("/login?next={back}")).into_response(),
+        _ => Redirect::to("/login").into_response(),
+    }
+}
+
+/// A page to return to after sign-in: a local path of plain characters only, so it never leaves Politburo and needs
+/// no escaping in a query.
+fn local_path(path: &str) -> Option<&str> {
+    let plain = path.bytes().all(|b| b.is_ascii_alphanumeric() || b"/_.-".contains(&b));
+    (plain && path.starts_with('/') && !path.starts_with("//") && path != "/login").then_some(path)
+}
+
+/// The value of `name` in a query of plain `key=value` pairs.
+fn query_value<'a>(uri: &'a Uri, name: &str) -> Option<&'a str> {
+    uri.query()?
+        .split('&')
+        .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
 }
 
 pub(crate) async fn http_version(request: Request, next: Next) -> Response {
@@ -154,10 +184,18 @@ async fn home(State(app): State<Operator>, headers: HeaderMap) -> Result<Respons
     }
 }
 
-async fn login_page(State(app): State<Operator>) -> Result<Response> {
+async fn login_page(State(app): State<Operator>, uri: Uri) -> Result<Response> {
     let csrf = auth::random_token()?;
     let mut context = Context::new();
     context.insert("csrf", &csrf);
+    context.insert("next", &query_value(&uri, "next").and_then(local_path));
+    let problem = match query_value(&uri, "error") {
+        Some("credentials") => Some("Wrong username or password."),
+        Some("expired") => Some("The sign-in form expired. Try again."),
+        Some("busy") => Some("Too many attempts. Wait half a minute and try again."),
+        _ => None,
+    };
+    context.insert("problem", &problem);
     let mut response = Html(app.templates.render("login.html", &context)?).into_response();
     set_cookie(&mut response, LOGIN_COOKIE, &csrf, 600)?;
     Ok(response)
@@ -169,13 +207,31 @@ struct Login {
     username: String,
     password: String,
     csrf: String,
+    #[serde(default)]
+    next: String,
 }
 
 async fn login(State(app): State<Operator>, headers: HeaderMap, Form(form): Form<Login>) -> Result<Response> {
-    let token = auth::cookie(&headers, LOGIN_COOKIE).ok_or(Error::Csrf)?;
-    auth::verify_csrf(token, &form.csrf)?;
-    let session = app.auth.login(form.username, form.password).await?;
-    let mut response = Redirect::to("/fleet").into_response();
+    let next = local_path(&form.next).map(str::to_owned);
+    let attempt = async {
+        let token = auth::cookie(&headers, LOGIN_COOKIE).ok_or(Error::Csrf)?;
+        auth::verify_csrf(token, &form.csrf)?;
+        app.auth.login(form.username, form.password).await
+    };
+    let session = match attempt.await {
+        Ok(session) => session,
+        Err(error) => {
+            let reason = match error {
+                Error::Unauthenticated => "credentials",
+                Error::Csrf => "expired",
+                Error::RateLimit => "busy",
+                error => return Err(error),
+            };
+            let back = next.map(|path| format!("&next={path}")).unwrap_or_default();
+            return Ok(Redirect::to(&format!("/login?error={reason}{back}")).into_response());
+        }
+    };
+    let mut response = Redirect::to(next.as_deref().unwrap_or("/fleet")).into_response();
     set_cookie(&mut response, SESSION_COOKIE, &session, 8 * 60 * 60)?;
     set_cookie(&mut response, LOGIN_COOKIE, "", 0)?;
     Ok(response)

@@ -1,6 +1,10 @@
 use std::path::Path;
 
-use axum::{Router, http::StatusCode, response::Response};
+use axum::{
+    Router,
+    http::{StatusCode, header},
+    response::Response,
+};
 use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -814,13 +818,7 @@ async fn backup_history_is_private_audited_and_pruned_except_active_latest() {
     let wrong = format!("/manage/relays/{RELAY_B}/backups/{old_id}/download");
     let form = format!("csrf={csrf}");
     for (app, path, headers, data, status) in [
-        (
-            &gui,
-            path.as_str(),
-            &headers[1..],
-            form.as_str(),
-            StatusCode::UNAUTHORIZED,
-        ),
+        (&gui, path.as_str(), &headers[1..], form.as_str(), StatusCode::SEE_OTHER),
         (&gui, path.as_str(), &headers[..], "csrf=wrong", StatusCode::FORBIDDEN),
         (&gui, wrong.as_str(), &headers[..], form.as_str(), StatusCode::NOT_FOUND),
         (&api, path.as_str(), &headers[..], form.as_str(), StatusCode::NOT_FOUND),
@@ -1249,16 +1247,12 @@ async fn despot_manages_sites_and_moves_relays_between_fleet_groups() {
         String::from_utf8(body(response).await).unwrap()
     };
 
-    assert_eq!(
-        request(&gui, "GET", "/sites", &[], "").await.status(),
-        StatusCode::UNAUTHORIZED
-    );
-    assert_eq!(
-        request(&gui, "POST", "/sites", &headers[1..], "csrf=made-up&name=Unauthorized")
-            .await
-            .status(),
-        StatusCode::UNAUTHORIZED,
-    );
+    let signed_out = request(&gui, "GET", "/sites", &[], "").await;
+    assert_eq!(signed_out.status(), StatusCode::SEE_OTHER);
+    assert_eq!(signed_out.headers()[header::LOCATION], "/login?next=/sites");
+    let signed_out = request(&gui, "POST", "/sites", &headers[1..], "csrf=made-up&name=Unauthorized").await;
+    assert_eq!(signed_out.status(), StatusCode::SEE_OTHER);
+    assert_eq!(signed_out.headers()[header::LOCATION], "/login");
     post(
         "/sites",
         &[("csrf", "made-up"), ("name", "Fictional Gallery")],

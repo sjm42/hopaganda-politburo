@@ -344,6 +344,51 @@ async fn session(app: &Router) -> (String, String) {
 }
 
 #[tokio::test]
+async fn signed_out_pages_lead_to_sign_in_and_back() {
+    let dir = tempdir().unwrap();
+    let (store, _) = Storage::open(dir.path(), false).await.unwrap();
+    let app = http::operator(store, Auth::new(PHC.clone()).unwrap(), None).unwrap();
+    let page = request(&app, "GET", "/content", &[], "").await;
+    assert_eq!(page.status(), StatusCode::SEE_OTHER);
+    assert_eq!(page.headers()[header::LOCATION], "/login?next=/content");
+    let api = request(&app, "GET", "/api/v1/session", &[], "").await;
+    assert_eq!(api.status(), StatusCode::UNAUTHORIZED);
+
+    let page = request(&app, "GET", "/login?next=/content", &[], "").await;
+    let login_cookie = cookie_pair(&page, auth::LOGIN_COOKIE);
+    let csrf = login_cookie.split_once('=').unwrap().1.to_owned();
+    let html = String::from_utf8(body(page).await).unwrap().replace("&#x2F;", "/");
+    assert!(html.contains(r#"name="next" value="/content""#));
+    let headers = [
+        ("content-type", "application/x-www-form-urlencoded"),
+        ("cookie", login_cookie.as_str()),
+    ];
+    let sign_in = async |password: &str, token: &str, next: &str| {
+        let password = password.replace(' ', "+");
+        let form = format!("username=despot&password={password}&csrf={token}&next={next}");
+        let response = request(&app, "POST", "/login", &headers, form).await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        response.headers()[header::LOCATION].to_str().unwrap().to_owned()
+    };
+    assert_eq!(
+        sign_in("wrong", &csrf, "/content").await,
+        "/login?error=credentials&next=/content"
+    );
+    assert_eq!(
+        sign_in(PASSWORD, "stale", "/content").await,
+        "/login?error=expired&next=/content"
+    );
+    assert_eq!(sign_in(PASSWORD, &csrf, "//elsewhere.example").await, "/fleet");
+    assert_eq!(sign_in(PASSWORD, &csrf, "/content").await, "/content");
+    let page = request(&app, "GET", "/login?error=credentials", &[], "").await;
+    assert!(
+        String::from_utf8(body(page).await)
+            .unwrap()
+            .contains("Wrong username or password.")
+    );
+}
+
+#[tokio::test]
 async fn operator_branding_is_embedded_and_served_only_on_operator_port() {
     let dir = tempdir().unwrap();
     let (store, _) = Storage::open(dir.path(), false).await.unwrap();

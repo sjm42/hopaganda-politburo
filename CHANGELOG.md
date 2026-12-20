@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Send signed-out page requests, such as a reload after a restart, to the sign-in page, and return to the page
+  after signing in. Failed sign-ins show a message instead of a JSON error. The API still answers 401.
 - Make Fleet the front page and remove Overview. `/` and sign-in lead to Fleet.
 - Name the Fleet group of relays without a site **No site**, or **All relays** while no site exists.
 - Link each relay's Wi-Fi address from its status to its local web interface in Fleet, Relay management and on the
