@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 (2026-12-21)
 
+- Give Fleet details the full table width and show the content preview at up to 800 px with smooth scaling.
 - Show the relay enrollment URL in Relay management, using a certificate name or configured enrollment host.
 
 - Support a loopback HTTP operator listener behind nginx. Browser session cookies remain Secure.
