@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Accept dotted and underscored relay hostnames and display names, with a firmware compatibility warning.
+
 - Add a fleet overview with relay mode, presence, firmware, delivery, display counts and missing status.
 - Show approved display check-in, power, settings adoption and current content evidence in Fleet and on relay pages.
 - Report relay policy validation errors by field before queuing MQTT updates.

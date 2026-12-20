@@ -1,6 +1,11 @@
 use super::*;
 use hopaganda_proto::managed::Validate;
 
+pub const HOSTNAME_HELP: &str = concat!(
+    "Use up to 31 ASCII letters, digits, hyphens, underscores and dots. ",
+    "Dots cannot start or end the name or be consecutive. Leave empty for the device default."
+);
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
@@ -30,10 +35,7 @@ impl Policy {
             ));
         }
         if !hopaganda_proto::settings::valid_hostname(&relay.hostname) {
-            return Err(field_error(
-                "hostname",
-                "Use a valid relay hostname or leave it empty for the default.",
-            ));
+            return Err(field_error("hostname", HOSTNAME_HELP));
         }
         // Import uses the same protocol validators for these fields as RelaySettings.
         Import {

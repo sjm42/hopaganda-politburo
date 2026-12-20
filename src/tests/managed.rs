@@ -438,7 +438,7 @@ async fn policy_form_rejects_invalid_fields_and_publishes_only_valid_records() {
     let base = [
         ("csrf", csrf.as_str()),
         ("time_zone", "UTC0"),
-        ("hostname", "fictional-relay"),
+        ("hostname", "fictional_relay.example"),
         ("ntp", "ntp.example.test"),
         ("oled_timeout_s", "86400"),
         ("heartbeat_s", "10"),
@@ -508,6 +508,7 @@ async fn policy_form_rejects_invalid_fields_and_publishes_only_valid_records() {
     let record = publication(&store, "config").await;
     let record: RelayConfig = serde_json::from_slice(&record).unwrap();
     record.validate().unwrap();
+    assert_eq!(record.relay_settings.hostname, "fictional_relay.example");
     assert_eq!(record.relay_settings.heartbeat_s, 10);
     assert_eq!(record.relay_settings.telemetry_s, 60);
     assert_eq!(record.relay_settings.oled_timeout_s, 86400);
@@ -547,16 +548,36 @@ async fn pairings_publish_independently_and_fenced_relay_stops() {
     let submit = |id, decision| {
         (
             format!("/manage/relays/{RELAY_A}/displays/{id}"),
-            format!("csrf={csrf}&name=lobby&decision={decision}"),
+            format!("csrf={csrf}&name=lobby_2.example&decision={decision}"),
         )
     };
     let (path, form) = submit(DISPLAY, "approve");
+    let bad = request(
+        &gui,
+        "POST",
+        &path,
+        &headers,
+        form.replace("lobby_2.example", "lobby..example"),
+    )
+    .await;
+    assert_eq!(bad.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        String::from_utf8(body(bad).await)
+            .unwrap()
+            .contains(&format!("display-name-error-{DISPLAY}"))
+    );
+    assert!(super::next(&store).await.is_none());
     assert_eq!(
         request(&gui, "POST", &path, &headers, form).await.status(),
         StatusCode::SEE_OTHER
     );
     let revised: RelayDisplays = managed::decode(&publication(&store, "displays").await).unwrap();
-    assert_eq!(revised.displays[0].name, "lobby");
+    assert_eq!(revised.displays[0].name, "lobby_2.example");
+    let page = request(&gui, "GET", &format!("/manage/relays/{RELAY_A}"), &headers[..1], "").await;
+    let html = String::from_utf8(body(page).await).unwrap();
+    assert!(
+        html.contains("data-hostname-warning>") && html.contains("Older relay or display firmware will refuse this.")
+    );
     config.display_record(&revised.displays[0].name).encode().unwrap();
     assert!(revised.revision > empty.revision);
     let reply: PairingReply =

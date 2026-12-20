@@ -79,6 +79,9 @@
       {% endfor %}
     </div>
   </section>
+  <p class="notice" data-hostname-warning{% if not newer_names %} hidden{% endif %}>
+    A hostname or display name uses a dot or underscore. Older relay or display firmware will refuse this.
+  </p>
   {% if no_personal %}
   <p class="notice">Displays have no WPA-Personal profile for maintenance Wi-Fi.</p>
   {% endif %}
@@ -96,7 +99,7 @@
         <legend>Settings</legend>
         <div class="fields">
           <label>Time zone <input id="policy-time_zone" name="time_zone"{% if policy_error and policy_error.field == "time_zone" %} aria-invalid="true" aria-errormessage="policy-error"{% endif %} value="{{ settings.time_zone }}"></label>
-          <label>Hostname <input id="policy-hostname" name="hostname"{% if policy_error and policy_error.field == "hostname" %} aria-invalid="true" aria-errormessage="policy-error"{% endif %} value="{{ settings.hostname }}"></label>
+          <label>Hostname <input id="policy-hostname" name="hostname" data-device-name maxlength="{{ max_hostname_bytes }}" title="{{ hostname_help }}"{% if policy_error and policy_error.field == "hostname" %} aria-invalid="true" aria-errormessage="policy-error"{% endif %} value="{{ settings.hostname }}"></label>
           <label>NTP server <input id="policy-ntp" name="ntp"{% if policy_error and policy_error.field == "ntp" %} aria-invalid="true" aria-errormessage="policy-error"{% endif %} value="{{ settings.ntp }}"></label>
           <label>OLED timeout (seconds)
             <input type="number" id="policy-oled_timeout_s" name="oled_timeout_s"{% if policy_error and policy_error.field == "oled_timeout_s" %} aria-invalid="true" aria-errormessage="policy-error"{% endif %} min="0" max="86400" value="{{ settings.oled_timeout_s }}" required>
@@ -182,7 +185,14 @@
         <p class="hint">{{ display.model }} · {{ display.firmware }}</p>
         <form class="compact-form" method="post" action="/manage/relays/{{ id }}/displays/{{ display.display }}">
           <input type="hidden" name="csrf" value="{{ csrf }}">
-          <label>Name <input name="name" value="{{ display.name }}"></label>
+          <label>Name
+            <input name="name" maxlength="{{ max_hostname_bytes }}" title="{{ hostname_help }}"
+              {% if display.decision != "rejected" %}data-device-name{% endif %} value="{{ display.name }}"
+              {% if display_name_error == display.display %}aria-invalid="true" aria-describedby="display-name-error-{{ display.display }}"{% endif %}>
+            {% if display_name_error == display.display %}
+            <small id="display-name-error-{{ display.display }}" role="alert">{{ hostname_help }}</small>
+            {% endif %}
+          </label>
           <div class="actions">
             <button type="submit" class="primary" name="decision" value="approve">{% if display.decision == "approved" %}Save name{% else %}Approve{% endif %}</button>
             <button type="submit" name="decision" value="reject">Reject</button>

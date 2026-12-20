@@ -285,3 +285,10 @@ if (policyForm) {
     notice.scrollIntoView({block: "nearest"});
   });
 }
+
+const nameWarning = document.querySelector("[data-hostname-warning]");
+if (nameWarning) {
+  const names = Array.from(document.querySelectorAll("[data-device-name]"));
+  const updateWarning = () => { nameWarning.hidden = !names.some(field => /[._]/.test(field.value)); };
+  for (const name of names) name.addEventListener("input", updateWarning);
+}

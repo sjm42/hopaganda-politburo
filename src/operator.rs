@@ -19,7 +19,7 @@ use crate::{
     error::{Error, Result},
     files::{self, Firmware},
     http::Operator,
-    storage::{ImportChoices, MqttIdentity, Policy, field_error},
+    storage::{HOSTNAME_HELP, ImportChoices, MqttIdentity, Policy, field_error},
 };
 
 mod author;
@@ -179,11 +179,22 @@ async fn render_relay(
     let no_personal = hopaganda_proto::managed::display_profiles(&policy.relay_settings.wifi).is_empty();
     let mut context = view(checked);
     if let Some((field, message)) = issue {
-        context.insert(
-            "policy_error",
-            &serde_json::json!({ "field": field, "message": message }),
-        );
+        if let Some(display) = field.strip_prefix("display-name-") {
+            context.insert("display_name_error", &display);
+        } else {
+            context.insert(
+                "policy_error",
+                &serde_json::json!({ "field": field, "message": message }),
+            );
+        }
     }
+    let newer_names = policy.relay_settings.hostname.contains(['.', '_'])
+        || displays
+            .iter()
+            .any(|pairing| pairing.decision != "rejected" && pairing.name.contains(['.', '_']));
+    context.insert("newer_names", &newer_names);
+    context.insert("hostname_help", HOSTNAME_HELP);
+    context.insert("max_hostname_bytes", &hopaganda_proto::settings::MAX_HOSTNAME_BYTES);
     let settings = &mut policy.relay_settings;
     for profile in &mut settings.wifi {
         profile.password.clear();
@@ -387,17 +398,23 @@ async fn pairing(
     Path((id, display)): Path<(DeviceId, DeviceId)>,
     headers: HeaderMap,
     Form(form): Form<Pairing>,
-) -> Result<Redirect> {
-    verify(&app, &headers, &form.csrf)?;
+) -> Result<Response> {
+    let checked = session(&app, &headers)?;
+    auth::verify_csrf(&checked.csrf, &form.csrf)?;
     let approve = match form.decision.as_str() {
         "approve" => true,
         "reject" => false,
         _ => return Err(Error::Invalid("choose approve or reject")),
     };
+    if approve && !hopaganda_proto::settings::valid_hostname(&form.name) {
+        let field = format!("display-name-{display}");
+        let page = render_relay(&app, id, &checked, Some((&field, HOSTNAME_HELP))).await?;
+        return Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response());
+    }
     app.storage
         .call(move |db| Box::pin(db.decide_pairing(id, display, approve, form.name)))
         .await?;
-    Ok(relay_redirect(id))
+    Ok(relay_redirect(id).into_response())
 }
 
 #[derive(Deserialize)]
