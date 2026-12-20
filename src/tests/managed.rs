@@ -92,8 +92,21 @@ async fn device_error(response: Response, status: StatusCode, code: ErrorCode) {
     assert_eq!(value::<ErrorReply>(response).await.error, code);
 }
 
+async fn current_attempt(store: &Storage, relay: DeviceId) -> String {
+    store
+        .call(move |db| Box::pin(async move { db.enrollment_rows() }))
+        .await
+        .unwrap()
+        .1
+        .into_iter()
+        .find(|row| row.relay == relay)
+        .unwrap()
+        .attempt
+}
+
 async fn decision(store: &Storage, request: &EnrollmentRequest, broker: &MqttIdentity, approve: bool) {
     let (id, code, broker) = (request.relay, request.code.clone(), broker.clone());
+    let attempt = current_attempt(store, id).await;
     store
         .call(move |db| {
             Box::pin(async move {
@@ -101,6 +114,7 @@ async fn decision(store: &Storage, request: &EnrollmentRequest, broker: &MqttIde
                     db.approve_enrollment(
                         id,
                         &code,
+                        &attempt,
                         ImportChoices {
                             wifi: true,
                             displays: true,
@@ -109,7 +123,7 @@ async fn decision(store: &Storage, request: &EnrollmentRequest, broker: &MqttIde
                         &broker,
                     )
                 } else {
-                    db.reject_enrollment(id, &code)
+                    db.reject_enrollment(id, &code, &attempt)
                 }
             })
         })
@@ -178,15 +192,19 @@ fn operator(store: &Storage) -> Router {
     .unwrap()
 }
 
-pub(super) async fn callback(app: &Router, path: &str, form: &[(&str, &str)]) -> String {
+fn form_body(form: &[(&str, &str)]) -> String {
     let mut url = reqwest::Url::parse("http://127.0.0.1/").unwrap();
     url.query_pairs_mut().extend_pairs(form);
+    url.query().unwrap().to_owned()
+}
+
+pub(super) async fn callback(app: &Router, path: &str, form: &[(&str, &str)]) -> String {
     let result = request(
         app,
         "POST",
         path,
         &[("content-type", "application/x-www-form-urlencoded")],
-        url.query().unwrap().to_owned(),
+        form_body(form),
     )
     .await;
     assert_eq!(result.status(), StatusCode::OK);
@@ -237,6 +255,7 @@ async fn enrollment_window_replacement_collect_confirm_and_expiry() {
         value::<EnrollmentReply>(device_json(&api, "enrollments", None, &first).await).await,
         first_reply
     );
+    let old_attempt = current_attempt(&store, RELAY_A).await;
     let second = enrollment(RELAY_A, 8);
     device_json(&api, "enrollments", None, &second).await;
     device_error(
@@ -251,7 +270,20 @@ async fn enrollment_window_replacement_collect_confirm_and_expiry() {
     let index = String::from_utf8(body(index).await).unwrap();
     assert!(index.contains("482915") && index.contains("Fictional-Wi-Fi") && index.contains("workshop"));
     assert!(!index.contains("fictional-test-wifi-password"));
-    let approve = format!("csrf={csrf}&code={}&decision=approve&wifi=1&displays=1", second.code);
+    let path = format!("/manage/enrollments/{RELAY_A}");
+    let stale = format!(
+        "csrf={csrf}&code={}&attempt={old_attempt}&decision=approve",
+        second.code
+    );
+    assert_eq!(
+        request(&gui, "POST", &path, &headers, stale).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    let attempt = current_attempt(&store, RELAY_A).await;
+    let approve = format!(
+        "csrf={csrf}&code={}&attempt={attempt}&decision=approve&wifi=1&displays=1",
+        second.code
+    );
     assert_eq!(
         request(
             &gui,
@@ -569,21 +601,47 @@ async fn firmware_upload_assignment_scope_history_and_ranges() {
     for version in versions {
         let file = display_file(version);
         let fingerprint = hex::encode(Sha256::digest(&file));
-        let size = file.len() as u32;
         assert_eq!(upload(file).await.status(), StatusCode::OK);
-        let display = Some(crate::files::package(&fingerprint, i64::from(size)).unwrap());
-        let relay = Some(crate::files::package(&relay_hash, relay.len() as i64).unwrap());
-        store
-            .call(move |db| {
-                Box::pin(async move {
-                    let mut policy = db.relay_policy(RELAY_A).await?;
-                    policy.relay_settings.display_firmware = display;
-                    policy.relay_settings.relay_firmware = relay;
-                    db.set_policy(RELAY_A, policy).await
-                })
-            })
-            .await
-            .unwrap();
+        let policy = store.call(|db| Box::pin(db.relay_policy(RELAY_A))).await.unwrap();
+        let mut wifi = policy.relay_settings.wifi;
+        wifi[0].password.clear();
+        let wifi = serde_json::to_string(&wifi).unwrap();
+        let defaults = serde_json::to_string(&policy.display_defaults).unwrap();
+        let form = form_body(&[
+            ("csrf", &csrf),
+            ("time_zone", "UTC0"),
+            ("hostname", "fictional-relay"),
+            ("ntp", ""),
+            ("oled_timeout_s", "90"),
+            ("heartbeat_s", "30"),
+            ("telemetry_s", "180"),
+            ("wifi", &wifi),
+            ("display_defaults", &defaults),
+            ("admin_token", ""),
+            ("display_admin_token", ""),
+            ("display_firmware", &fingerprint),
+            ("relay_firmware", &relay_hash),
+        ]);
+        let response = request(
+            &gui,
+            "POST",
+            &format!("/manage/relays/{RELAY_A}"),
+            &[
+                ("cookie", &cookie),
+                ("content-type", "application/x-www-form-urlencoded"),
+            ],
+            form,
+        )
+        .await;
+        let status = response.status();
+        assert_eq!(
+            status,
+            StatusCode::SEE_OTHER,
+            "{}",
+            String::from_utf8_lossy(&body(response).await)
+        );
+        let policy = store.call(|db| Box::pin(db.relay_policy(RELAY_A))).await.unwrap();
+        assert_eq!(policy.relay_settings.wifi[0].password, "fictional-test-wifi-password");
         hashes.push(fingerprint);
     }
     assert_eq!(temp.path().join("firmware").read_dir().unwrap().count(), 4);
@@ -826,4 +884,55 @@ async fn managed_reports_keep_observed_times_and_check_scope() {
     );
     let rows = store.call(|db| Box::pin(db.observed_rows(RELAY_A))).await.unwrap();
     assert!(rows[0]["observed_ms"].is_number() && rows[0]["prior"] == false);
+}
+
+#[tokio::test]
+async fn managed_outbox_retains_exact_bytes_after_late_ack_and_rebuild() {
+    let temp = tempdir().unwrap();
+    let (store, _) = Storage::open(temp.path(), false).await.unwrap();
+    let broker = broker_access();
+    let api = Api::new(store.clone(), broker.clone()).router();
+    enrolled(&store, &api, &broker, RELAY_A, 17).await;
+    application_policy(&store, 1).await;
+
+    let update = |name| {
+        store.call(move |db| {
+            Box::pin(async move {
+                let mut policy = db.relay_policy(RELAY_A).await?;
+                policy.relay_settings.hostname = String::from(name);
+                db.set_policy(RELAY_A, policy).await
+            })
+        })
+    };
+    update("workshop-first").await.unwrap();
+    let older = super::next(&store).await.unwrap();
+    update("workshop-current").await.unwrap();
+    store
+        .call(move |db| Box::pin(db.ack_stream(older.relay, older.stream, older.generation)))
+        .await
+        .unwrap();
+    let latest = super::next(&store).await.unwrap();
+    let config: RelayConfig = managed::decode(&latest.payload).unwrap();
+    assert_eq!(config.relay_settings.hostname, "workshop-current");
+    assert_eq!(config.revision, latest.generation as u64);
+    assert!(config.issued_ms > 0 && config.issued_ms <= config.revision);
+
+    let generation = latest.generation;
+    store
+        .call(move |db| Box::pin(db.ack_stream(RELAY_A.to_string(), "config".into(), generation)))
+        .await
+        .unwrap();
+    assert!(super::next(&store).await.is_none());
+    store.call(|db| Box::pin(db.rebuild())).await.unwrap();
+    let rebuilt = loop {
+        let queued = super::next(&store).await.unwrap();
+        if queued.stream == "config" {
+            break queued;
+        }
+        store
+            .call(move |db| Box::pin(db.ack_stream(queued.relay, queued.stream, queued.generation)))
+            .await
+            .unwrap();
+    };
+    assert_eq!(rebuilt, latest);
 }

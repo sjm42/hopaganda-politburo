@@ -28,16 +28,16 @@
     <input type="password" name="display_admin_token" autocomplete="new-password"></label>
     <label><input type="checkbox" name="clear_display_admin" value="1"> Clear display admin token</label></p>
   <p><label>Relay image <select name="relay_firmware"><option value="">Keep running image</option>
-    {% for file in files %}{% if file[1] == "relay" %}
-    <option value="{{ file[0] }}"
-      {% if settings.relay_firmware and settings.relay_firmware.sha256 == file[0] %}selected{% endif %}>
-      {{ file[4] }} · {{ file[0] }}</option>{% endif %}{% endfor %}
+    {% for file in files %}{% if file.kind == "relay" %}
+    <option value="{{ file.digest }}"
+      {% if settings.relay_firmware and settings.relay_firmware.sha256 == file.digest %}selected{% endif %}>
+      {{ file.version }} · {{ file.digest }}</option>{% endif %}{% endfor %}
     </select></label></p>
   <p><label>Display package <select name="display_firmware"><option value="">Offer no package</option>
-    {% for file in files %}{% if file[1] == "display" %}
-    <option value="{{ file[0] }}"
-      {% if settings.display_firmware and settings.display_firmware.sha256 == file[0] %}selected{% endif %}>
-      {{ file[3] }} · {{ file[4] }} · {{ file[0] }}</option>{% endif %}{% endfor %}
+    {% for file in files %}{% if file.kind == "display" %}
+    <option value="{{ file.digest }}"
+      {% if settings.display_firmware and settings.display_firmware.sha256 == file.digest %}selected{% endif %}>
+      {{ file.model }} · {{ file.version }} · {{ file.digest }}</option>{% endif %}{% endfor %}
     </select></label></p>
   <button>Save relay policy</button>
 </form>

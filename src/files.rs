@@ -19,7 +19,7 @@ use crate::error::{Error, Result};
 #[derive(Clone, Debug, Serialize)]
 pub struct Firmware {
     pub digest: String,
-    pub kind: &'static str,
+    pub kind: String,
     pub size: u32,
     pub model: String,
     pub version: String,
@@ -49,7 +49,7 @@ pub fn firmware_info(bytes: &[u8]) -> Result<Firmware> {
     }
     Ok(Firmware {
         digest: hex::encode(Sha256::digest(bytes)),
-        kind,
+        kind: kind.into(),
         size: u32::try_from(bytes.len())?,
         model: model.into(),
         version: version.into(),
@@ -95,10 +95,10 @@ pub fn fingerprint(path: &str) -> Result<Fingerprint> {
     Ok(Fingerprint(sha))
 }
 
-pub fn package(digest: &str, size: i64) -> Result<FirmwarePackage> {
+pub fn package(digest: &str, size: u32) -> Result<FirmwarePackage> {
     Ok(FirmwarePackage {
         sha256: fingerprint(digest)?,
-        bytes: u32::try_from(size)?,
+        bytes: size,
     })
 }
 

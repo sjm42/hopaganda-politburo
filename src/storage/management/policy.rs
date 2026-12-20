@@ -1,0 +1,383 @@
+use super::*;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Policy {
+    pub relay_settings: RelaySettings,
+    pub display_defaults: DisplaySettings,
+}
+
+impl Policy {
+    pub(super) fn imported(import: &mut Import, choices: ImportChoices) -> Self {
+        let (time_zone, hostname, ntp) = if choices.relay_settings {
+            (
+                std::mem::take(&mut import.time_zone),
+                std::mem::take(&mut import.hostname),
+                std::mem::take(&mut import.ntp),
+            )
+        } else {
+            Default::default()
+        };
+        let relay_settings = RelaySettings {
+            time_zone,
+            hostname,
+            ntp,
+            oled_timeout_s: import.oled_timeout_s.filter(|_| choices.relay_settings).unwrap_or(120),
+            heartbeat_s: 60,
+            telemetry_s: 300,
+            wifi: if choices.wifi {
+                std::mem::take(&mut import.wifi)
+            } else {
+                Vec::new()
+            },
+            admin_token: import.admin_token.take().filter(|_| choices.admin_token),
+            display_firmware: None,
+            relay_firmware: None,
+        };
+        let mut display_defaults = DisplaySettings::defaults();
+        display_defaults.profiles = None;
+        display_defaults.hostname = None;
+        display_defaults.admin_token = import
+            .display_admin_token
+            .take()
+            .filter(|_| choices.display_admin_token);
+        Self {
+            relay_settings,
+            display_defaults,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct PendingPairing {
+    pub display: DeviceId,
+    pub model: String,
+    pub firmware: String,
+    pub name: String,
+    pub decision: String,
+}
+
+impl Database {
+    pub async fn pending_pairing(&self, relay: DeviceId, request: PairingRequest) -> Result<Decision> {
+        let relay = relay.to_string();
+        let tx = self.connection.unchecked_transaction().await?;
+        let key = request.display.to_string();
+        let row = first(
+            &tx,
+            "SELECT decision FROM pairings WHERE relay_id=?1 AND display_id=?2",
+            params![relay.clone(), key.clone()],
+        )
+        .await?;
+        if let Some(row) = row {
+            let status = row.get::<String>(0)?;
+            match status.as_str() {
+                "approved" => return Ok(Decision::Approved),
+                "rejected" => return Ok(Decision::Rejected),
+                _ => {}
+            }
+        } else {
+            let count: i64 = required(
+                &tx,
+                "SELECT COUNT(*) FROM pairings WHERE relay_id=?1 AND decision!='rejected'",
+                [&*relay],
+            )
+            .await?
+            .get(0)?;
+            if count >= managed::MAX_DISPLAYS as i64 {
+                return Err(Error::RateLimit);
+            }
+        }
+        tx.execute(
+            "INSERT INTO pairings VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending')
+             ON CONFLICT(relay_id,display_id) DO UPDATE SET model=excluded.model, firmware=excluded.firmware,
+               build=excluded.build, name=excluded.name",
+            params![relay, key, request.model, request.firmware, request.build, request.name],
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(Decision::Pending)
+    }
+
+    pub async fn revision_check(&self, relay: DeviceId, held: RevisionCheck) -> Result<RevisionReply> {
+        let key = relay.to_string();
+        let row = required(
+            &self.connection,
+            "SELECT m.fenced, (SELECT revision FROM desired WHERE relay_id=?1),
+                (SELECT revision FROM managed_desired WHERE relay_id=?1 AND stream='config'),
+                (SELECT revision FROM managed_desired WHERE relay_id=?1 AND stream='displays')
+             FROM managed_relays m WHERE m.relay_id=?1",
+            [&*key],
+        )
+        .await?;
+        let fenced: i64 = row.get(0)?;
+        let mut ahead = false;
+        for (index, accepted) in [held.content, held.settings, held.displays].into_iter().enumerate() {
+            let issued = row.get::<Option<i64>>(index + 1)?.unwrap_or(0);
+            ahead |= accepted.is_some_and(|mark| mark > issued as u64);
+        }
+        if ahead && fenced == 0 {
+            self.connection
+                .execute("UPDATE managed_relays SET fenced=1 WHERE relay_id=?1", [&*key])
+                .await?;
+        }
+        Ok(RevisionReply {
+            state: if ahead || fenced != 0 {
+                Standing::Fenced
+            } else {
+                Standing::Current
+            },
+            server_ms: u64::try_from(now_ms()?)?,
+        })
+    }
+
+    pub async fn relay_policy(&self, id: DeviceId) -> Result<Policy> {
+        policy(&self.connection, id).await
+    }
+
+    pub async fn pairing_rows(&self, id: DeviceId) -> Result<Vec<PendingPairing>> {
+        pairings(&self.connection, id).await
+    }
+
+    pub async fn set_policy(&self, id: DeviceId, proposed: Policy) -> Result<()> {
+        let key = id.to_string();
+        let tx = self.connection.unchecked_transaction().await?;
+        let old = policy(&tx, id).await?;
+        check_package(&tx, proposed.relay_settings.display_firmware, "display").await?;
+        check_package(&tx, proposed.relay_settings.relay_firmware, "relay").await?;
+        if old.relay_settings == proposed.relay_settings
+            && old.display_defaults == proposed.display_defaults
+            && !proposed.relay_settings.wifi.is_empty()
+        {
+            return Ok(());
+        }
+        let at = now_ms()?;
+        publish_config(&tx, id, &proposed, at).await?;
+        tx.execute(
+            "UPDATE managed_relays SET settings=?2, display_defaults=?3 WHERE relay_id=?1",
+            params![
+                key,
+                serde_json::to_string(&proposed.relay_settings)?,
+                serde_json::to_string(&proposed.display_defaults)?
+            ],
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn decide_pairing(&self, id: DeviceId, display: DeviceId, approve: bool, name: String) -> Result<()> {
+        let tx = self.connection.unchecked_transaction().await?;
+        let relay = id.to_string();
+        let display = display.to_string();
+        let current = required(
+            &tx,
+            "SELECT decision, name FROM pairings WHERE relay_id=?1 AND display_id=?2",
+            params![relay.clone(), display.clone()],
+        )
+        .await?;
+        let was_approved = current.get::<String>(0)? == "approved";
+        let decision = if approve { "approved" } else { "rejected" };
+        if decision == current.get::<String>(0)? && (!approve || name == current.get::<String>(1)?) {
+            return Ok(());
+        }
+        if approve {
+            if first(
+                &tx,
+                "SELECT display_id FROM pairings WHERE display_id=?1 AND relay_id<>?2 AND decision='approved'",
+                params![display.clone(), relay.clone()],
+            )
+            .await?
+            .is_some()
+            {
+                return Err(Error::Invalid("display is already approved on another relay"));
+            }
+            let current = policy(&tx, id).await?;
+            config(id, &current, 1, 1, std::iter::once(name.as_str()))?;
+        }
+        tx.execute(
+            "UPDATE pairings SET decision=?3, name=?4 WHERE relay_id=?1 AND display_id=?2",
+            params![relay, display, decision, name],
+        )
+        .await?;
+        if approve || was_approved {
+            publish_displays(&tx, id, now_ms()?).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+}
+
+async fn policy(conn: &Connection, id: DeviceId) -> Result<Policy> {
+    let row = required(
+        conn,
+        "SELECT settings, display_defaults FROM managed_relays WHERE relay_id=?1",
+        [id.to_string()],
+    )
+    .await?;
+    Ok(Policy {
+        relay_settings: serde_json::from_str(&row.get::<String>(0)?)?,
+        display_defaults: serde_json::from_str(&row.get::<String>(1)?)?,
+    })
+}
+
+async fn pairings(conn: &Connection, id: DeviceId) -> Result<Vec<PendingPairing>> {
+    let mut rows = conn
+        .query(
+            "SELECT display_id, model, firmware, name, decision FROM pairings WHERE relay_id=?1 ORDER BY display_id",
+            [id.to_string()],
+        )
+        .await?;
+    let mut entries = Vec::new();
+    while let Some(row) = rows.next().await? {
+        entries.push(PendingPairing {
+            display: row.get::<String>(0)?.parse()?,
+            model: row.get(1)?,
+            firmware: row.get(2)?,
+            name: row.get(3)?,
+            decision: row.get(4)?,
+        });
+    }
+    Ok(entries)
+}
+
+pub(super) fn config<'a>(
+    relay: DeviceId,
+    policy: &Policy,
+    at: i64,
+    revision: i64,
+    names: impl Iterator<Item = &'a str>,
+) -> Result<Vec<u8>> {
+    let config = RelayConfig {
+        v: managed::VERSION,
+        relay,
+        revision: u64::try_from(revision)?,
+        issued_ms: u64::try_from(at)?,
+        relay_settings: policy.relay_settings.clone(),
+        display_defaults: policy.display_defaults.clone(),
+    };
+    for name in names {
+        config.display_record(name).encode()?;
+    }
+    Ok(managed::encode(&config)?)
+}
+
+pub(super) async fn publish_config(conn: &Connection, id: DeviceId, policy: &Policy, at: i64) -> Result<()> {
+    let displays = pairings(conn, id).await?;
+    let revision = stream_revision(conn, id, "config", at).await?;
+    let bytes = config(
+        id,
+        policy,
+        at,
+        revision,
+        displays
+            .iter()
+            .filter(|d| d.decision == "approved")
+            .map(|d| d.name.as_str()),
+    )?;
+    publish_policy(conn, id, "config", at, revision, bytes).await
+}
+
+pub(super) async fn publish_displays(conn: &Connection, id: DeviceId, at: i64) -> Result<()> {
+    let displays = pairings(conn, id)
+        .await?
+        .into_iter()
+        .filter(|d| d.decision == "approved")
+        .map(|d| ApprovedDisplay {
+            display: d.display,
+            name: d.name,
+        })
+        .collect();
+    let revision = stream_revision(conn, id, "displays", at).await?;
+    let bytes = managed::encode(&RelayDisplays {
+        v: managed::VERSION,
+        relay: id,
+        revision: u64::try_from(revision)?,
+        issued_ms: u64::try_from(at)?,
+        displays,
+    })?;
+    publish_policy(conn, id, "displays", at, revision, bytes).await
+}
+
+async fn stream_revision(conn: &Connection, relay: DeviceId, stream: &str, at: i64) -> Result<i64> {
+    let last = first(
+        conn,
+        "SELECT revision FROM managed_desired WHERE relay_id=?1 AND stream=?2",
+        params![relay.to_string(), stream],
+    )
+    .await?
+    .map(|row| row.get::<i64>(0))
+    .transpose()?
+    .unwrap_or(0);
+    policy_revision(at, last)
+}
+
+async fn publish_policy(
+    conn: &Connection,
+    id: DeviceId,
+    stream: &str,
+    at: i64,
+    revision: i64,
+    bytes: Vec<u8>,
+) -> Result<()> {
+    let relay = id.to_string();
+    conn.execute(
+        "INSERT INTO managed_revisions VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![relay.clone(), stream, revision, at, bytes],
+    )
+    .await?;
+    conn.execute(
+        "INSERT INTO managed_desired VALUES (?1, ?2, ?3)
+        ON CONFLICT(relay_id,stream) DO UPDATE SET revision=excluded.revision",
+        params![relay.clone(), stream, revision],
+    )
+    .await?;
+    conn.execute(
+        "INSERT INTO managed_outbox VALUES (?1, ?2, ?3)
+        ON CONFLICT(relay_id,stream) DO UPDATE SET generation=excluded.generation",
+        params![relay.clone(), stream, revision],
+    )
+    .await?;
+    audit(conn, "despot", stream, &relay, Some(revision), at).await
+}
+
+async fn check_package(conn: &Connection, package: Option<managed::FirmwarePackage>, kind: &str) -> Result<()> {
+    if let Some(package) = package {
+        let row = first(
+            conn,
+            "SELECT size FROM firmware WHERE digest=?1 AND kind=?2",
+            params![hex::encode(package.sha256.0), kind],
+        )
+        .await?
+        .ok_or(Error::NotFound)?;
+        if row.get::<i64>(0)? != i64::from(package.bytes) {
+            return Err(Error::Invalid("firmware size differs from the stored file"));
+        }
+    }
+    Ok(())
+}
+
+impl Database {
+    pub async fn clear_fence(&self, id: DeviceId) -> Result<()> {
+        if !self.mqtt_active(id).await? {
+            return Err(Error::NotFound);
+        }
+        let tx = self.connection.unchecked_transaction().await?;
+        let relay = id.to_string();
+        tx.execute("UPDATE managed_relays SET fenced=0 WHERE relay_id=?1", [&*relay])
+            .await?;
+        tx.execute(
+            "INSERT OR REPLACE INTO outbox SELECT relay_id, revision FROM desired WHERE relay_id=?1",
+            [&*relay],
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR REPLACE INTO managed_outbox
+            SELECT relay_id, stream, revision FROM managed_desired WHERE relay_id=?1",
+            [&*relay],
+        )
+        .await?;
+        audit(&tx, "despot", "relay-unfenced", &relay, None, now_ms()?).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+}

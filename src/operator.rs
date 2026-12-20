@@ -33,7 +33,10 @@ pub fn routes() -> Router<Operator> {
         .route("/manage", get(index))
         .route("/manage/window", post(window))
         .route("/manage/enrollments/{id}", post(enrollment))
-        .route("/manage/relays/{id}", get(relay_page).post(settings))
+        .route(
+            "/manage/relays/{id}",
+            get(relay_page).merge(post(settings).layer(DefaultBodyLimit::max(80 * 1024))),
+        )
         .route("/manage/relays/{id}/displays/{display}", post(pairing))
         .route("/manage/relays/{id}/revoke", post(revoke))
         .route("/manage/relays/{id}/unfence", post(unfence))
@@ -87,6 +90,7 @@ async fn window(State(app): State<Operator>, headers: HeaderMap, Form(form): For
 struct Enrollment {
     csrf: String,
     code: String,
+    attempt: String,
     decision: String,
     wifi: Option<String>,
     displays: Option<String>,
@@ -110,6 +114,7 @@ async fn enrollment(
                     "approve" => db.approve_enrollment(
                         id,
                         &form.code,
+                        &form.attempt,
                         ImportChoices {
                             wifi: form.wifi.is_some(),
                             displays: form.displays.is_some(),
@@ -119,7 +124,7 @@ async fn enrollment(
                         },
                         &broker,
                     ),
-                    "reject" => db.reject_enrollment(id, &form.code),
+                    "reject" => db.reject_enrollment(id, &form.code, &form.attempt),
                     _ => Err(Error::Invalid("choose approve or reject")),
                 }
             })
@@ -229,11 +234,11 @@ async fn settings(
                     if digest.is_empty() {
                         return Ok(None);
                     }
-                    let (_, _, size, _, _) = stored
+                    let firmware = stored
                         .iter()
-                        .find(|row| row.0 == digest && row.1 == kind)
+                        .find(|file| file.digest == digest && file.kind == kind)
                         .ok_or(Error::NotFound)?;
-                    files::package(digest, *size).map(Some)
+                    files::package(digest, firmware.size).map(Some)
                 };
                 relay.time_zone = form.time_zone;
                 relay.hostname = form.hostname;

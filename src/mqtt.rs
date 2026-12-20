@@ -178,7 +178,9 @@ async fn connected_session(storage: &Storage, options: MqttOptions) -> Result<()
                 }
                 Event::Incoming(Packet::PubAck(ack)) => {
                     if let Some(sent) = flight.take_if(|sent| sent.packet == Some(ack.pkid)) {
-                        storage.call(move |db| Box::pin(db.ack_stream(sent.relay, sent.stream, sent.generation))).await?;
+                        storage
+                            .call(move |db| Box::pin(db.ack_stream(sent.relay, sent.stream, sent.generation)))
+                            .await?;
                         idle.reset_immediately();
                     }
                 }
