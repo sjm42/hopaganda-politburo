@@ -583,7 +583,9 @@ async fn save_policy(app: &Operator, id: DeviceId, form: Settings) -> Result<()>
                         .map(Some)
                         .map_err(|_| field_error(field, "The selected firmware file is outside the package limits."))
                 };
-                relay.time_zone = crate::pages::resolve_zone(&form.time_zone);
+                // A zone named as the list names it, such as Europe/Helsinki, is stored as its POSIX rule.
+                relay.time_zone = hopaganda_proto::settings::zone_rule(&form.time_zone)
+                    .map_or_else(|| form.time_zone.trim().to_owned(), str::to_owned);
                 relay.hostname = form.hostname;
                 relay.ntp = form.ntp;
                 relay.oled_timeout_s = oled_timeout_s;

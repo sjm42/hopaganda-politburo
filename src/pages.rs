@@ -22,54 +22,6 @@ pub struct Chrome {
     pub navigation: &'static str,
 }
 
-/// The time zones the relay's own web page offers, by label and POSIX rule. A label names the IANA zone and may add
-/// cities of the same region that share its rule.
-pub const ZONES: &[(&str, &str)] = &[
-    ("UTC", "UTC0"),
-    ("Europe/London", "GMT0BST,M3.5.0/1,M10.5.0"),
-    ("Europe/Lisbon", "WET0WEST,M3.5.0/1,M10.5.0"),
-    ("Europe/Paris, Berlin, Stockholm", "CET-1CEST,M3.5.0,M10.5.0/3"),
-    ("Europe/Helsinki, Tallinn, Athens", "EET-2EEST,M3.5.0/3,M10.5.0/4"),
-    ("Europe/Istanbul", "<+03>-3"),
-    ("Europe/Moscow", "MSK-3"),
-    ("Asia/Dubai", "<+04>-4"),
-    ("Asia/Kolkata", "IST-5:30"),
-    ("Asia/Singapore", "<+08>-8"),
-    ("Asia/Shanghai", "CST-8"),
-    ("Asia/Tokyo", "JST-9"),
-    ("Australia/Sydney", "AEST-10AEDT,M10.1.0,M4.1.0/3"),
-    ("Pacific/Auckland", "NZST-12NZDT,M9.5.0,M4.1.0/3"),
-    ("America/Sao_Paulo", "<-03>3"),
-    ("America/New_York", "EST5EDT,M3.2.0,M11.1.0"),
-    ("America/Chicago", "CST6CDT,M3.2.0,M11.1.0"),
-    ("America/Denver", "MST7MDT,M3.2.0,M11.1.0"),
-    ("America/Los_Angeles", "PST8PDT,M3.2.0,M11.1.0"),
-    ("America/Anchorage", "AKST9AKDT,M3.2.0,M11.1.0"),
-    ("Pacific/Honolulu", "HST10"),
-];
-
-/// The rule for a zone named as in [`ZONES`], such as `Europe/Helsinki`, `europe/berlin` or `Tallinn`. Anything else,
-/// such as a POSIX rule, is returned trimmed for validation as it is.
-pub fn resolve_zone(text: &str) -> String {
-    let text = text.trim();
-    ZONES
-        .iter()
-        .find(|(label, _)| zone_names(label).any(|name| name.eq_ignore_ascii_case(text)))
-        .map_or_else(|| text.to_owned(), |(_, rule)| (*rule).to_owned())
-}
-
-/// A label's names: `Europe/Paris, Berlin` gives `Europe/Paris`, `Paris`, `Europe/Berlin` and `Berlin`.
-fn zone_names(label: &str) -> impl Iterator<Item = String> + '_ {
-    let mut cities = label.split(", ");
-    let first = cities.next().unwrap_or_default();
-    let region = first.split_once('/').map(|(region, _)| region);
-    std::iter::once(first).chain(cities).flat_map(move |city| {
-        let city = city.rsplit('/').next().unwrap_or(city);
-        let full = region.map_or_else(|| city.to_owned(), |region| format!("{region}/{city}"));
-        [full, city.to_owned()]
-    })
-}
-
 /// Politburo's version, for the page header.
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
@@ -252,14 +204,6 @@ impl RelayPage {
         }
     }
 
-    /// The named zone whose rule the relay's time zone is, for the hint under the field.
-    pub fn zone_name(&self) -> Option<&'static str> {
-        ZONES
-            .iter()
-            .find(|(_, rule)| *rule == self.settings.time_zone)
-            .map(|(label, _)| *label)
-    }
-
     /// The attributes marking a pairing field as the one to correct.
     pub fn pair_invalid(&self, field: &str) -> &'static str {
         match &self.pair_error {
@@ -276,40 +220,5 @@ impl RelayPage {
     /// Whether `digest` is the file the policy names for `kind` (0 relay, 1 display), not counting Latest.
     pub fn selected(&self, kind: usize, digest: &str) -> bool {
         !self.firmware_latest[kind] && self.selected_firmware[kind].as_deref() == Some(digest)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{ZONES, resolve_zone};
-
-    #[test]
-    fn zones_match_the_relay_page_and_resolve_by_name() {
-        let page = include_str!("../../hopaganda-relay/web/index.html");
-        let list = &page[page.find(r#"<datalist id="zones">"#).unwrap()..];
-        let list = &list[..list.find("</datalist>").unwrap()];
-        let offered: Vec<(String, String)> = list
-            .split(r#"<option value=""#)
-            .skip(1)
-            .map(|option| {
-                let (value, rest) = option.split_once('"').unwrap();
-                let label = rest.split(r#"label=""#).nth(1).unwrap().split('"').next().unwrap();
-                (label.to_owned(), value.replace("&lt;", "<").replace("&gt;", ">"))
-            })
-            .collect();
-        let ours: Vec<(String, String)> = ZONES.iter().map(|(l, r)| ((*l).to_owned(), (*r).to_owned())).collect();
-        assert_eq!(ours, offered, "keep ZONES in step with the relay's time zone list");
-        for (_, rule) in ZONES {
-            assert!(hopaganda_proto::settings::valid_time_zone(rule), "{rule}");
-        }
-        let helsinki = "EET-2EEST,M3.5.0/3,M10.5.0/4";
-        for name in ["Europe/Helsinki", " europe/helsinki ", "Tallinn", "Europe/Athens"] {
-            assert_eq!(resolve_zone(name), helsinki, "{name}");
-        }
-        assert_eq!(resolve_zone("Europe/Berlin"), "CET-1CEST,M3.5.0,M10.5.0/3");
-        assert_eq!(resolve_zone("UTC"), "UTC0");
-        assert_eq!(resolve_zone(helsinki), helsinki);
-        assert_eq!(resolve_zone("EET"), "EET");
-        assert_eq!(resolve_zone("Europe/Nowhere"), "Europe/Nowhere");
     }
 }

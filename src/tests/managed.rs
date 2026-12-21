@@ -560,13 +560,17 @@ async fn policy_form_rejects_invalid_fields_and_publishes_only_valid_records() {
         record.display_record(&name).encode_completed().unwrap().len() <= hopaganda_proto::settings::MAX_SETTINGS_BYTES
     );
     assert!(super::next(&store).await.is_none());
-    // A zone named as the relay's list names it is saved as its POSIX rule, and the page names it back.
+    // A zone named as the shared list names it is saved as its POSIX rule.
     let response = request(&gui, "POST", &path, &headers, submitted("time_zone", " tallinn ")).await;
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     let record: RelayConfig = serde_json::from_slice(&publication(&store, "config").await).unwrap();
     assert_eq!(record.relay_settings.time_zone, "EET-2EEST,M3.5.0/3,M10.5.0/4");
     let html = String::from_utf8(body(request(&gui, "GET", &path, &headers[..1], "").await).await).unwrap();
-    assert!(html.contains("Europe/Helsinki, Tallinn, Athens. Pick a city"));
+    assert!(
+        html.contains(r#"value="EET-2EEST,M3.5.0/3,M10.5.0/4""#) && html.contains("<datalist id=\"zones\" data-zones>")
+    );
+    let zones = request(&gui, "GET", "/assets/zones.js", &headers[..1], "").await;
+    assert_eq!(zones.status(), StatusCode::OK);
     assert!(super::next(&store).await.is_none());
 
     let enterprise_only = serde_json::json!([{

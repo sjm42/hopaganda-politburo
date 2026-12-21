@@ -31,7 +31,7 @@ enum Bytes {
 }
 
 type Asset = (&'static str, &'static str, Bytes);
-const ASSETS: [Asset; 5] = [
+const ASSETS: [Asset; 6] = [
     (
         "content.js",
         "text/javascript; charset=utf-8",
@@ -41,6 +41,11 @@ const ASSETS: [Asset; 5] = [
         "live.js",
         "text/javascript; charset=utf-8",
         Bytes::Gzip(include_bytes!(concat!(env!("OUT_DIR"), "/live.js.gz"))),
+    ),
+    (
+        "zones.js",
+        "text/javascript; charset=utf-8",
+        Bytes::Gzip(include_bytes!(concat!(env!("OUT_DIR"), "/zones.js.gz"))),
     ),
     (
         "operator.css",
