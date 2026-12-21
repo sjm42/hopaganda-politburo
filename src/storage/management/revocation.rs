@@ -105,8 +105,12 @@ pub struct RelayRow {
     pub relay: DeviceId,
     pub site_id: Option<i64>,
     pub model: String,
+    /// Firmware and build reported at enrollment.
     pub firmware: String,
     pub build: Option<String>,
+    /// Firmware and build from the relay's latest status, when it has sent one.
+    pub running: Option<String>,
+    pub running_build: Option<String>,
     /// The relay's own Wi-Fi address from its latest status, for a link to its local web interface.
     pub address: Option<std::net::Ipv4Addr>,
     pub fenced: bool,
@@ -178,16 +182,18 @@ impl Database {
             let id = row.get::<String>(0)?.parse()?;
             let epoch = row.get(4)?;
             let revoked = self.journal.revoked.get(&id).filter(|(r, _)| r.epoch > epoch);
+            let status = row
+                .get::<Option<Vec<u8>>>(7)?
+                .and_then(|payload| serde_json::from_slice::<hopaganda_proto::managed::RelayStatus>(&payload).ok());
             entries.push(RelayRow {
                 relay: id,
                 site_id: row.get(6)?,
                 model: row.get(1)?,
                 firmware: row.get(2)?,
                 build: row.get(5)?,
-                address: row
-                    .get::<Option<Vec<u8>>>(7)?
-                    .and_then(|payload| serde_json::from_slice::<hopaganda_proto::managed::RelayStatus>(&payload).ok())
-                    .and_then(|status| status.address),
+                address: status.as_ref().and_then(|status| status.address),
+                running_build: status.as_ref().and_then(|status| status.build.clone()),
+                running: status.map(|status| status.firmware),
                 fenced: row.get::<i64>(3)? != 0,
                 epoch,
                 revoked: revoked.map(|(r, _)| r.clone()),

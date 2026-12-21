@@ -22,7 +22,9 @@
             {% if relay.revoked %}<span class="badge danger">Revoked</span>
             {% elif relay.fenced %}<span class="badge warn">Publishing fenced</span>{% endif %}
           </div>
-          <p class="hint">{{ relay.model }} · {{ relay.firmware }}
+          <p class="hint">{{ relay.model }} ·
+            {% if relay.running %}{{ relay.running }}{% if relay.running_build %} · build {{ relay.running_build }}{% endif %}
+            {% else %}{{ relay.firmware }}{% if relay.build %} · build {{ relay.build }}{% endif %} at enrollment{% endif %}
             {% if relay.address %} · Local web interface <a href="http://{{ relay.address }}/" target="_blank" rel="noopener noreferrer">{{ relay.address }}</a>{% endif %}</p>
           {% if relay.revoked %}
           <p>{{ relay.revoked.reason }}</p>

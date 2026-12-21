@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.1 (2026-12-21)
+
+- Relay management lists each relay's running firmware and build from its latest status. Until a relay reports, it
+  shows the version from enrollment, marked as such.
+- Open pages poll the change counter every ten seconds instead of five. The nginx example keeps those polls out of
+  the access log.
+
 ## 1.2.0 (2026-12-21)
 
 - List firmware newest upload first with upload time, build and the number of relay policies using each file.

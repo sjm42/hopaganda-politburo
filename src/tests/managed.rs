@@ -1568,6 +1568,10 @@ async fn fleet_reports_presence_and_ages_status_using_the_configured_heartbeat()
             "{path}"
         );
     }
+    // The relay list shows what the relay runs now, not what it reported at enrollment.
+    let response = request(&gui, "GET", "/manage", &headers, "").await;
+    let list = String::from_utf8(body(response).await).unwrap();
+    assert!(list.contains("1.3.2 · build fixture-build") && !list.contains("at enrollment"));
     status.observed_ms = Some(crate::storage::now_ms().unwrap() as u64 - 200_000);
     assert!(
         mqtt::ingest(&store, &message("status", managed::encode(&status).unwrap(), true))

@@ -1,12 +1,12 @@
 "use strict";
 
-// Keeps the status parts of a page current, like the relay and display web interfaces. Every few seconds, while the
+// Keeps the status parts of a page current, like the relay and display web interfaces. Every ten seconds, while the
 // tab is visible, read Politburo's change counter; when it moved, or once a minute for changes that come only from
 // time passing, fetch the page again and update each element marked data-live (and with an id) in place. Only the
 // nodes that changed on the server are replaced, so open <details>, scroll position and unchanged rows stay as they
 // are. A region holding the focus or a form control the operator has changed is left alone until it is clean again.
 
-const POLL_MS = 5000;
+const POLL_MS = 10000;
 const FALLBACK_MS = 60000;
 
 function formatTimes(root) {

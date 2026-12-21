@@ -16,7 +16,7 @@ settings or display-list refusals reported by the relay.
 Open **Fleet** for relay presence, firmware, stream delivery and pairing counts. Status older than three heartbeat
 intervals marks a relay missing.
 Status on Fleet, relay management, relay pages, sites and the content list stays current while the tab is visible.
-Every five seconds the page reads a change counter (`GET /api/v1/changes`), which moves on every database write and
+Every ten seconds the page reads a change counter (`GET /api/v1/changes`), which moves on every database write and
 every non-read request; the page refetches itself only when it moved, and once a minute for changes that come from
 time passing, such as a relay turning missing. Open sections stay open, and a form you are editing is left alone until
 it is saved or reset. No proxy setup beyond plain HTTP is needed.

@@ -273,6 +273,17 @@ server {
         proxy_send_timeout 120s;
         proxy_read_timeout 120s;
     }
+    # Open operator pages poll this change counter every ten seconds. Keep it out of the access log.
+    location = /api/v1/changes {
+        access_log off;
+        proxy_pass http://127.0.0.1:65317;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 10s;
+    }
 }
 ```
 
