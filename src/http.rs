@@ -11,6 +11,7 @@ use axum::{
 use hopaganda_proto::json;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tera::{Context, Tera};
 
 use crate::{
@@ -19,6 +20,169 @@ use crate::{
     error::{Error, Result},
     storage::{Object, Storage},
 };
+
+/// Static files served under `/assets/`, compiled in. Text assets are kept only as the gzip copy `build.rs` makes;
+/// the logo is a PNG and already compressed.
+#[derive(Clone, Copy)]
+enum Bytes {
+    Gzip(&'static [u8]),
+    Plain(&'static [u8]),
+}
+
+type Asset = (&'static str, &'static str, Bytes);
+const ASSETS: [Asset; 5] = [
+    (
+        "content.js",
+        "text/javascript; charset=utf-8",
+        Bytes::Gzip(include_bytes!(concat!(env!("OUT_DIR"), "/content.js.gz"))),
+    ),
+    (
+        "live.js",
+        "text/javascript; charset=utf-8",
+        Bytes::Gzip(include_bytes!(concat!(env!("OUT_DIR"), "/live.js.gz"))),
+    ),
+    (
+        "operator.css",
+        "text/css; charset=utf-8",
+        Bytes::Gzip(include_bytes!(concat!(env!("OUT_DIR"), "/operator.css.gz"))),
+    ),
+    (
+        "logo.png",
+        "image/png",
+        Bytes::Plain(include_bytes!("../images/hopaganda-logo.png")),
+    ),
+    (
+        "favicon.svg",
+        "image/svg+xml",
+        Bytes::Gzip(include_bytes!(concat!(env!("OUT_DIR"), "/favicon.svg.gz"))),
+    ),
+];
+
+/// Page templates, gzipped by `build.rs`.
+const TEMPLATES: [(&str, &[u8]); 11] = [
+    ("base.html", include_bytes!(concat!(env!("OUT_DIR"), "/base.html.gz"))),
+    ("login.html", include_bytes!(concat!(env!("OUT_DIR"), "/login.html.gz"))),
+    (
+        "manage.html",
+        include_bytes!(concat!(env!("OUT_DIR"), "/manage.html.gz")),
+    ),
+    ("relay.html", include_bytes!(concat!(env!("OUT_DIR"), "/relay.html.gz"))),
+    (
+        "firmware.html",
+        include_bytes!(concat!(env!("OUT_DIR"), "/firmware.html.gz")),
+    ),
+    (
+        "content.html",
+        include_bytes!(concat!(env!("OUT_DIR"), "/content.html.gz")),
+    ),
+    (
+        "content-edit.html",
+        include_bytes!(concat!(env!("OUT_DIR"), "/content-edit.html.gz")),
+    ),
+    ("fleet.html", include_bytes!(concat!(env!("OUT_DIR"), "/fleet.html.gz"))),
+    ("sites.html", include_bytes!(concat!(env!("OUT_DIR"), "/sites.html.gz"))),
+    (
+        "display-status.html",
+        include_bytes!(concat!(env!("OUT_DIR"), "/display-status.html.gz")),
+    ),
+    (
+        "firmware-rollout.html",
+        include_bytes!(concat!(env!("OUT_DIR"), "/firmware-rollout.html.gz")),
+    ),
+];
+
+const ASSET_CACHE: &str = "public, max-age=31536000, immutable";
+
+/// Unpack a gzip member as `build.rs` writes it: a 10-byte header without optional fields, raw deflate and an 8-byte
+/// trailer.
+fn gunzip(gzip: &[u8]) -> Option<Vec<u8>> {
+    let (header, rest) = gzip.split_at_checked(10)?;
+    if header[..4] != [0x1f, 0x8b, 8, 0] {
+        return None;
+    }
+    let deflate = rest.get(..rest.len().checked_sub(8)?)?;
+    miniz_oxide::inflate::decompress_to_vec(deflate).ok()
+}
+
+/// Serve an asset: gzipped as stored when the client accepts it, otherwise unpacked for this response.
+fn asset((_, kind, bytes): Asset, headers: &HeaderMap) -> Response {
+    let gzip = match bytes {
+        Bytes::Plain(plain) => {
+            return (
+                [(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, ASSET_CACHE)],
+                plain,
+            )
+                .into_response();
+        }
+        Bytes::Gzip(gzip) => gzip,
+    };
+    let accepts = headers
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(accepts_gzip);
+    let fixed = [
+        (header::CONTENT_TYPE, kind),
+        (header::CACHE_CONTROL, ASSET_CACHE),
+        (header::VARY, "Accept-Encoding"),
+    ];
+    if accepts {
+        return (fixed, [(header::CONTENT_ENCODING, "gzip")], gzip).into_response();
+    }
+    match gunzip(gzip) {
+        Some(plain) => (fixed, plain).into_response(),
+        None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// Whether an `Accept-Encoding` header allows gzip, by name or by `*`, with a nonzero quality.
+fn accepts_gzip(header: &str) -> bool {
+    let mut wildcard = false;
+    for entry in header.split(',') {
+        let (coding, quality) = match entry.split_once(';') {
+            Some((coding, params)) => (
+                coding,
+                params
+                    .trim()
+                    .split_once('=')
+                    .is_some_and(|(key, value)| key.trim().eq_ignore_ascii_case("q") && positive_quality(value)),
+            ),
+            None => (entry, true),
+        };
+        if coding.trim().eq_ignore_ascii_case("gzip") {
+            return quality;
+        }
+        if coding.trim() == "*" {
+            wildcard = quality;
+        }
+    }
+    wildcard
+}
+
+fn positive_quality(value: &str) -> bool {
+    // HTTP quality values have a range of 0 to 1 and at most three decimal digits.
+    match value.trim().as_bytes() {
+        b"1" => true,
+        [b'1', b'.', fraction @ ..] => fraction.len() <= 3 && fraction.iter().all(|&digit| digit == b'0'),
+        [b'0', b'.', fraction @ ..] => {
+            fraction.len() <= 3
+                && fraction.iter().all(u8::is_ascii_digit)
+                && fraction.iter().any(|&digit| digit != b'0')
+        }
+        _ => false,
+    }
+}
+
+/// A short digest of every asset. Templates link `/assets/<name>?v=<tag>`, so a new build changes each URL and the
+/// browser fetches the new files instead of using cached ones.
+fn asset_tag() -> String {
+    let mut digest = Sha256::new();
+    for (name, _, bytes) in ASSETS {
+        let (Bytes::Gzip(bytes) | Bytes::Plain(bytes)) = bytes;
+        digest.update(name.as_bytes());
+        digest.update(bytes);
+    }
+    hex::encode(&digest.finalize()[..5])
+}
 
 #[derive(Clone)]
 pub(crate) struct Operator {
@@ -30,22 +194,23 @@ pub(crate) struct Operator {
 
 pub fn operator(storage: Storage, auth: Auth, setup: Option<crate::operator::Setup>) -> Result<Router> {
     let mut templates = Tera::default();
-    templates.add_raw_templates([
-        ("base.html", include_str!("../templates/base.html")),
-        ("login.html", include_str!("../templates/login.html")),
-        ("manage.html", include_str!("../templates/manage.html")),
-        ("relay.html", include_str!("../templates/relay.html")),
-        ("firmware.html", include_str!("../templates/firmware.html")),
-        ("content.html", include_str!("../templates/content.html")),
-        ("content-edit.html", include_str!("../templates/content-edit.html")),
-        ("fleet.html", include_str!("../templates/fleet.html")),
-        ("sites.html", include_str!("../templates/sites.html")),
-        ("display-status.html", include_str!("../templates/display-status.html")),
-        (
-            "firmware-rollout.html",
-            include_str!("../templates/firmware-rollout.html"),
-        ),
-    ])?;
+    let tag = asset_tag();
+    templates.register_function("asset", move |args: tera::Kwargs, _: &tera::State| {
+        let name: &str = args.must_get("name")?;
+        if !ASSETS.iter().any(|(known, _, _)| *known == name) {
+            return Err(tera::Error::message(format!("unknown asset {name:?}")));
+        }
+        Ok(format!("/assets/{name}?v={tag}"))
+    });
+    // The templates are compiled in gzipped and unpacked once here.
+    let mut sources = Vec::with_capacity(TEMPLATES.len());
+    for (name, gzip) in TEMPLATES {
+        let text = gunzip(gzip)
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .ok_or(Error::Invalid("a compiled-in page template is damaged"))?;
+        sources.push((name, text));
+    }
+    templates.add_raw_templates(sources)?;
     let state = Operator {
         storage,
         auth,
@@ -61,55 +226,18 @@ pub fn operator(storage: Storage, auth: Auth, setup: Option<crate::operator::Set
         .route("/api/v1/content/{id}/preview.png", get(preview))
         .route("/api/v1/relays/{id}/default", put(assign))
         .route_layer(middleware::from_fn_with_state(state.auth.clone(), authorize_api));
-    Ok(Router::new()
+    let mut router = Router::new();
+    for entry in ASSETS {
+        // Pages name assets with a content version, so the browser may keep them as long as it likes.
+        router = router.route(
+            &format!("/assets/{}", entry.0),
+            get(async move |headers: HeaderMap| asset(entry, &headers)),
+        );
+    }
+    Ok(router
         .route("/", get(home))
         .route("/login", get(login_page).post(login))
         .route("/logout", post(logout))
-        .route(
-            "/assets/content.js",
-            get(async || {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-                    include_str!("../templates/content.js"),
-                )
-            }),
-        )
-        .route(
-            "/assets/live.js",
-            get(async || {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-                    include_str!("../templates/live.js"),
-                )
-            }),
-        )
-        .route(
-            "/assets/operator.css",
-            get(async || {
-                (
-                    [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
-                    include_str!("../templates/operator.css"),
-                )
-            }),
-        )
-        .route(
-            "/assets/logo.png",
-            get(async || {
-                (
-                    [(header::CONTENT_TYPE, "image/png")],
-                    include_bytes!("../images/hopaganda-logo.png").as_slice(),
-                )
-            }),
-        )
-        .route(
-            "/assets/favicon.svg",
-            get(async || {
-                (
-                    [(header::CONTENT_TYPE, "image/svg+xml")],
-                    include_str!("../images/favicon.svg"),
-                )
-            }),
-        )
         .merge(api)
         .merge(crate::operator::routes())
         .with_state(state)
@@ -128,7 +256,10 @@ async fn operator_headers(request: Request, next: Next) -> Response {
     if let Ok(value) = HeaderValue::from_str(&changes.to_string()) {
         headers.insert("x-politburo-changes", value);
     }
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    // Assets set their own caching; everything else is per session and never stored.
+    if !headers.contains_key(header::CACHE_CONTROL) {
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(

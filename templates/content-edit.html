@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{% if id %}Edit{% else %}Create{% endif %} content · Hopaganda Politburo{% endblock title %}
-{% block scripts %}<script src="/assets/content.js" defer></script>{% endblock scripts %}
+{% block scripts %}<script src="{{ asset(name="content.js") | safe }}" defer></script>{% endblock scripts %}
 {% block content %}
   <header class="page-heading"><h1>{% if id %}Edit{% else %}Create{% endif %} content</h1></header>
   <div class="columns editor-columns">

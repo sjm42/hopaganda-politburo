@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Relay {{ id }} · Hopaganda Politburo{% endblock title %}
-{% block scripts %}<script src="/assets/content.js" defer></script>{% endblock scripts %}
+{% block scripts %}<script src="{{ asset(name="content.js") | safe }}" defer></script>{% endblock scripts %}
 {% block content %}
   <header class="page-heading">
     <div class="row">

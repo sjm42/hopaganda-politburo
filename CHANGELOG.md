@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.2 (2026-12-21)
+
+- Let browsers cache the stylesheet, scripts, logo and favicon. Pages link them with a content version
+  (`/assets/live.js?v=…`) and they are served as immutable for a year, so a page load no longer refetches them and
+  a new build still takes effect at once. Pages stay `no-store`.
+- Serve the scripts, stylesheet and favicon gzipped, compressed once at build time as in the relay and display
+  firmware (`build.rs`, `flate2` as a build dependency). Only the gzip copies are compiled in; a client that does
+  not accept gzip gets the file unpacked for that response. About 28 KB becomes 9 KB; nginx passes gzipped
+  responses through unchanged. The page templates are compiled in gzipped too and unpacked once at startup.
+
 ## 1.2.1 (2026-12-21)
 
 - Relay management lists each relay's running firmware and build from its latest status. Until a relay reports, it

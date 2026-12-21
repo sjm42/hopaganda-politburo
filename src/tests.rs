@@ -457,11 +457,30 @@ async fn operator_branding_is_embedded_and_served_only_on_operator_port() {
         ("/assets/operator.css", "text/css; charset=utf-8", b":root".as_slice()),
         ("/assets/logo.png", "image/png", b"\x89PNG\r\n\x1a\n".as_slice()),
         ("/assets/favicon.svg", "image/svg+xml", b"<svg ".as_slice()),
+        (
+            "/assets/live.js",
+            "text/javascript; charset=utf-8",
+            b"\"use strict\"".as_slice(),
+        ),
     ] {
-        assert!(html.contains(path));
-        let response = request(&app, "GET", path, &[], "").await;
+        // Pages link each asset with a content version, so browsers may cache it for good.
+        let link = format!("{path}?v=");
+        let at = html
+            .find(&link)
+            .unwrap_or_else(|| panic!("{path} not linked with a version"));
+        let version = &html[at + link.len()..at + link.len() + 10];
+        assert!(version.bytes().all(|b| b.is_ascii_hexdigit()), "{version}");
+        let response = request(&app, "GET", &format!("{link}{version}"), &[], "").await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()[header::CONTENT_TYPE], media_type);
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            "public, max-age=31536000, immutable"
+        );
+        assert!(
+            !response.headers().contains_key(header::CONTENT_ENCODING),
+            "plain without Accept-Encoding"
+        );
         assert_eq!(response.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
         assert!(body(response).await.starts_with(prefix));
         assert_eq!(
@@ -476,6 +495,7 @@ async fn operator_branding_is_embedded_and_served_only_on_operator_port() {
     assert_eq!(home.headers()[header::LOCATION], "/fleet");
     let fleet = request(&app, "GET", "/fleet", &[("cookie", &cookie)], "").await;
     assert_eq!(fleet.status(), StatusCode::OK);
+    assert_eq!(fleet.headers()[header::CACHE_CONTROL], "no-store");
     let html = String::from_utf8(body(fleet).await).unwrap();
     assert!(html.contains(r#"href="/fleet" aria-current="page""#));
     assert!(html.contains(r#"action="/logout""#) && html.contains(&csrf));
@@ -705,4 +725,48 @@ async fn password_reset_and_login_limit() {
         Err(Error::Unauthenticated)
     ));
     assert!(new_auth.login("despot".into(), replacement.into()).await.is_ok());
+}
+
+#[tokio::test]
+async fn text_assets_are_served_gzipped_to_clients_that_accept_it() {
+    let dir = tempdir().unwrap();
+    let (store, _) = Storage::open(dir.path(), false).await.unwrap();
+    let app = http::operator(store, Auth::new(PHC.clone()).unwrap(), None).unwrap();
+    for (path, source, accept, gzipped) in [
+        ("/assets/live.js", "templates/live.js", "gzip, deflate, br", true),
+        (
+            "/assets/operator.css",
+            "templates/operator.css",
+            "br;q=1.0, *;q=0.5",
+            true,
+        ),
+        ("/assets/content.js", "templates/content.js", "gzip;q=0", false),
+        ("/assets/favicon.svg", "images/favicon.svg", "identity", false),
+        ("/assets/logo.png", "images/hopaganda-logo.png", "gzip", false),
+    ] {
+        // Only the gzip copy is compiled in; a client without gzip gets it unpacked, identical to the source.
+        let source = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(source)).unwrap();
+        let unasked = request(&app, "GET", path, &[], "").await;
+        assert!(!unasked.headers().contains_key(header::CONTENT_ENCODING), "{path}");
+        assert_eq!(body(unasked).await, source, "{path}");
+        let response = request(&app, "GET", path, &[("accept-encoding", accept)], "").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let encoding = response.headers().get(header::CONTENT_ENCODING).cloned();
+        let bytes = body(response).await;
+        if gzipped {
+            assert_eq!(encoding.unwrap(), "gzip", "{path} {accept}");
+            assert_eq!(&bytes[..4], [0x1f, 0x8b, 8, 0]);
+            let inflated = miniz_oxide::inflate::decompress_to_vec(&bytes[10..bytes.len() - 8]).unwrap();
+            assert_eq!(inflated, source, "{path}");
+            assert!(
+                bytes.len() < source.len() / 2,
+                "{path}: {} of {}",
+                bytes.len(),
+                source.len()
+            );
+        } else {
+            assert!(encoding.is_none(), "{path} {accept}");
+            assert_eq!(bytes, source);
+        }
+    }
 }
