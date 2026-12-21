@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Name relays by their assigned hostname, as displays by their names: `hostname · relay ID` on Fleet, relay
+  management and the relay page.
+- Fleet shows each relay's default content by name and version above its delivery states, and how many approved
+  displays show the latest content. A display counts only when its relay has taken the latest content and the panel
+  applied it.
+- The display status names the default content beside the relay's revision and explains that each relay has its own
+  revision numbers for the same content.
+
 ## 1.5.0 (2026-12-21)
 
 - Dependency updates: `embuild` 0.33.8 through the relay crate, which drops `filetime`.

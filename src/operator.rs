@@ -286,6 +286,7 @@ async fn render_relay_with(
         })
         .collect::<Result<Vec<_>>>()?;
     let digest = |package: Option<hopaganda_proto::managed::FirmwarePackage>| package.map(|p| hex::encode(p.sha256.0));
+    let content = crate::storage::ContentLabel::of(&entries, default_content);
     let page = RelayPage {
         chrome: chrome(checked, "relay-detail"),
         id,
@@ -296,6 +297,7 @@ async fn render_relay_with(
         default_content,
         availability,
         relay_content_revision: delivery.current_content,
+        content,
         delivery,
         newer_names,
         no_personal,

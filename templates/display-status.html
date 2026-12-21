@@ -1,5 +1,7 @@
 {% if !display_rows.is_empty() %}
-  <p class="hint">Relay content revision {{ relay_content_revision|assigned_or("Unknown") }}</p>
+  <p class="hint">{% if let Some(content) = content %}Default content <a href="/content/{{ content.id }}">{{ content.name }}</a>
+    · version {{ content.version }} · {% endif %}relay serves revision {{ relay_content_revision|assigned_or("unknown") }}.
+    Each relay has its own revision numbers, even for the same content.</p>
   <ul class="records">
     {% for sign in display_rows %}
     <li>

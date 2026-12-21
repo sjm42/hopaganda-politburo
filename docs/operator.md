@@ -39,7 +39,10 @@ devices and change assignments. The example site is North Gallery, with an Entra
 2. On the relay page choose that item under **Default content** and select **Assign default**.
 3. In **Relay delivery**, compare the published and accepted revisions. **Delivered** means the relay accepted
    the broker's last acknowledged revision. If another revision is awaiting publication, wait for that too.
-4. On **Fleet** or the relay page, check the Entrance sign's **Applied current content** field. This is the
+4. On **Fleet**, the relay's row names its default content and counts the displays that show the latest content;
+   none count while the relay has not taken it. A relay cannot push to its signs: each sign takes new content at its
+   next check-in, by default within 30 minutes on battery or a minute on USB. Press green on a sign to check in at
+   once. For one sign, check its **Applied current content** field. This is the
    evidence that the panel applied the relay's current frame. **Prior evidence** under broker availability has
    no transition time. **Missing** on a display means its last check-in is past its confirmed interval plus
    maximum jitter. A display with no confirmed cadence shows an unknown deadline.

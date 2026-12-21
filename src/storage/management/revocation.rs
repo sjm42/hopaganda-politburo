@@ -103,6 +103,8 @@ impl Journal {
 #[derive(Debug, Serialize)]
 pub struct RelayRow {
     pub relay: DeviceId,
+    /// The hostname the relay's central settings assign, empty for the relay's default.
+    pub hostname: String,
     pub site_id: Option<i64>,
     pub model: String,
     /// Firmware and build reported at enrollment.
@@ -171,7 +173,7 @@ impl Database {
         let mut rows = self
             .connection
             .query(
-                "SELECT m.relay_id, m.model, m.firmware, m.fenced, m.epoch, m.build, m.site_id, r.payload
+                "SELECT m.relay_id, m.model, m.firmware, m.fenced, m.epoch, m.build, m.site_id, r.payload, m.settings
                  FROM managed_relays m LEFT JOIN managed_reports r ON r.relay_id=m.relay_id AND r.topic='status'
                  ORDER BY m.relay_id",
                 (),
@@ -185,8 +187,13 @@ impl Database {
             let status = row
                 .get::<Option<Vec<u8>>>(7)?
                 .and_then(|payload| serde_json::from_slice::<hopaganda_proto::managed::RelayStatus>(&payload).ok());
+            let hostname = serde_json::from_str::<serde_json::Value>(&row.get::<String>(8)?)?["hostname"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
             entries.push(RelayRow {
                 relay: id,
+                hostname,
                 site_id: row.get(6)?,
                 model: row.get(1)?,
                 firmware: row.get(2)?,

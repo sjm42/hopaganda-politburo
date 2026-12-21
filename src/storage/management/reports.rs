@@ -47,6 +47,10 @@ impl FleetGroup {
 #[derive(Serialize)]
 pub struct FleetRow {
     pub relay: super::revocation::RelayRow,
+    /// The relay's default content, as `name (version n)`.
+    pub content: Option<ContentLabel>,
+    /// Approved displays whose panel shows the latest content: none while the relay has not taken it.
+    pub up_to_date: usize,
     pub status: Option<RelayStatus>,
     pub availability: Option<Availability>,
     pub freshness: Option<&'static str>,
@@ -54,6 +58,25 @@ pub struct FleetRow {
     pub pending: usize,
     pub displays: Vec<DisplayRow>,
     pub rollout: [Rollout; 2],
+}
+
+/// Content as operator pages name it.
+#[derive(Clone, Serialize)]
+pub struct ContentLabel {
+    pub id: i64,
+    pub name: String,
+    pub version: i64,
+}
+
+impl ContentLabel {
+    pub fn of(entries: &[crate::storage::ContentEntry], id: Option<i64>) -> Option<Self> {
+        let entry = entries.iter().find(|entry| Some(entry.id) == id)?;
+        Some(Self {
+            id: entry.id,
+            name: entry.name.clone(),
+            version: entry.version,
+        })
+    }
 }
 
 /// The relay's broker availability from its last `availability` observation.
@@ -306,6 +329,7 @@ impl Database {
     pub async fn fleet(&self) -> Result<Vec<FleetGroup>> {
         let now = u64::try_from(now_ms()?)?;
         let files = self.firmware_rows().await?;
+        let entries = self.content_entries().await?;
         let mut fleet = HashMap::<_, Vec<_>>::new();
         for relay in self.relay_rows().await? {
             let observations = self.observed_rows(relay.relay).await?;
@@ -323,14 +347,27 @@ impl Database {
             let pending = pairings.iter().filter(|pairing| pairing.decision == "pending").count();
             let delivery = self.delivery(relay.relay, &observations).await?;
             let rollout = rollout(&settings, status.as_ref(), &files);
+            let displays = approved_display_status(
+                &pairings,
+                &observations,
+                delivery.current_content,
+                rollout[1].file.as_ref(),
+                now,
+            )?;
+            let content = ContentLabel::of(&entries, self.default_content(relay.relay).await?);
+            let relay_current = delivery
+                .streams
+                .iter()
+                .any(|stream| stream.label == "Content" && stream.state == "delivered" && stream.desired.is_none());
+            let up_to_date = if relay_current {
+                displays.iter().filter(|d| d.applied_current == Some("Yes")).count()
+            } else {
+                0
+            };
             fleet.entry(relay.site_id).or_default().push(FleetRow {
-                displays: approved_display_status(
-                    &pairings,
-                    &observations,
-                    delivery.current_content,
-                    rollout[1].file.as_ref(),
-                    now,
-                )?,
+                up_to_date,
+                displays,
+                content,
                 rollout,
                 delivery,
                 availability: Availability::from_observations(&observations),

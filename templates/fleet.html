@@ -23,7 +23,7 @@
       <tbody class="fleet-relay">
         <tr>
           <th scope="row">
-            <a class="device-id" href="/manage/relays/{{ row.relay.relay }}">{{ row.relay.relay }}</a>
+            <a href="/manage/relays/{{ row.relay.relay }}">{% if !row.relay.hostname.is_empty() %}{{ row.relay.hostname }} · {% endif %}<span class="device-id">{{ row.relay.relay }}</span></a>
             {% if let Some(address) = row.relay.address %}<small><a href="http://{{ address }}/" target="_blank" rel="noopener noreferrer">{{ address }}</a></small>{% endif %}
             {% if row.relay.revoked.is_some() %}<small>Revoked</small>
             {% elif row.relay.fenced %}<small>Publishing fenced</small>{% endif %}
@@ -52,6 +52,11 @@
             {% endif %}
           </td>
           <td>
+            {% if let Some(content) = row.content %}
+              <div><a href="/content/{{ content.id }}">{{ content.name }}</a> <small>Version {{ content.version }}</small></div>
+            {% else %}
+              <div><small>No default content</small></div>
+            {% endif %}
             {% for stream in row.delivery.streams %}
               <div class="nowrap">{{ stream.label }} <span class="badge kind{% if stream.state == "delivered" %} on{% elif stream.state == "pending" %} warn{% endif %}">{{ stream.state }}</span>
                 {% if stream.desired.is_some() && stream.state == "delivered" %}<small>New revision awaiting publication</small>{% endif %}
@@ -59,9 +64,10 @@
             {% endfor %}
           </td>
           <td>
-            <span class="nowrap">{% if let Some(status) = row.status %}{{ status.displays }} reported{% else %}Unknown{% endif %}</span>
-            <small>{{ row.pending }} pending</small>
-            <small>{{ row.displays.len() }} approved</small>
+            <span class="nowrap"><strong>{{ row.up_to_date }} of {{ row.displays.len() }}</strong> up to date</span>
+            <small>Showing the latest content</small>
+            {% if row.pending > 0 %}<small>{{ row.pending }} pending approval</small>{% endif %}
+            <small>{% if let Some(status) = row.status %}{{ status.displays }} paired on the relay{% else %}Paired on the relay: unknown{% endif %}</small>
           </td>
         </tr>
         <tr class="fleet-details">
@@ -77,6 +83,7 @@
               <summary>Display status · {{ row.displays.len() }} approved</summary>
               {% let display_rows = row.displays %}
               {% let relay_content_revision = row.delivery.current_content %}
+              {% let content = row.content %}
               {% include "display-status.html" %}
             </details>
             {% endif %}

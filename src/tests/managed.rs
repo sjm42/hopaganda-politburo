@@ -544,6 +544,12 @@ async fn policy_form_rejects_invalid_fields_and_publishes_only_valid_records() {
     let record: RelayConfig = serde_json::from_slice(&record).unwrap();
     record.validate().unwrap();
     assert_eq!(record.relay_settings.hostname, "fictional_relay.example");
+    // Pages name the relay by its assigned hostname, like displays by their names.
+    let named = format!(r#"fictional_relay.example · <span class="device-id">{RELAY_A}</span>"#);
+    for page in ["/fleet", "/manage", &format!("/manage/relays/{RELAY_A}")] {
+        let html = String::from_utf8(body(request(&gui, "GET", page, &headers[..1], "").await).await).unwrap();
+        assert!(html.contains(&named), "{page}");
+    }
     assert_eq!(record.relay_settings.heartbeat_s, 10);
     assert_eq!(record.relay_settings.telemetry_s, 60);
     assert_eq!(record.relay_settings.oled_timeout_s, 86400);
@@ -1412,6 +1418,11 @@ async fn despot_manages_sites_and_moves_relays_between_fleet_groups() {
     assert!(beech < willow && willow < unassigned);
     assert!(fleet[beech..willow].contains("No relays assigned."));
     assert!(fleet[willow..unassigned].contains(&RELAY_A.to_string()));
+    assert!(fleet[willow..unassigned].contains(&format!(
+        r#"<a href="/content/{}">Willow Gallery hours</a> <small>Version 1</small>"#,
+        content.id
+    )));
+    assert!(fleet[unassigned..].contains("No default content"));
     assert!(
         fleet[willow..unassigned].contains("Pending content <strong>1</strong> · Pending settings <strong>1</strong>")
     );
@@ -1453,7 +1464,7 @@ async fn despot_manages_sites_and_moves_relays_between_fleet_groups() {
     post(&assign, &[("csrf", &csrf), ("site_id", "")], StatusCode::SEE_OTHER).await;
     assert!(read(&relay).await.contains("value=\"\" selected>No site"));
     post(&delete, &[("csrf", &csrf)], StatusCode::SEE_OTHER).await;
-    assert!(!read("/fleet").await.contains("Willow Gallery"));
+    assert!(!read("/fleet").await.contains(">Willow Gallery</h2>"));
     drop((api, gui, store));
     owner.await.unwrap();
 
@@ -1590,7 +1601,8 @@ async fn fleet_reports_presence_and_ages_status_using_the_configured_heartbeat()
         "fixture-build",
         "Prior evidence · time unknown",
         ">Missing</small>",
-        "0 reported",
+        "0 paired on the relay",
+        "<strong>0 of 0</strong> up to date",
     ] {
         assert!(old.contains(text), "{text}");
     }

@@ -13,7 +13,8 @@ Use **Content** to create and edit sign templates, preview a draft for the E1002
 relay's **Default content** panel.
 The relay page shows delivery for content, settings and the approved display list, with observation times and any
 settings or display-list refusals reported by the relay.
-Open **Fleet** for relay presence, firmware, stream delivery and pairing counts. Status older than three heartbeat
+Open **Fleet** for relay presence, firmware, the default content and its delivery, and how many approved displays
+show the latest content. Relays appear by their assigned hostname, like displays by their names. Status older than three heartbeat
 intervals marks a relay missing.
 Status on Fleet, relay management, relay pages, sites and the content list stays current while the tab is visible.
 Every ten seconds the page reads a change counter (`GET /api/v1/changes`), which moves on every database write and

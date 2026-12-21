@@ -39,7 +39,9 @@ pub use enrollment::{Collection, ImportChoices, MqttIdentity, digest};
 pub use pairing::{COMMAND_TTL_MS, PairingAttempt};
 pub use policy::PendingPairing;
 pub use policy::{HOSTNAME_HELP, Policy, field_error};
-pub use reports::{Availability, Delivery, DisplayRow, FleetGroup, Rollout, approved_display_status, firmware_rollout};
+pub use reports::{
+    Availability, ContentLabel, Delivery, DisplayRow, FleetGroup, Rollout, approved_display_status, firmware_rollout,
+};
 pub use revocation::Kick;
 pub use revocation::RelayRow;
 pub use sites::Site;

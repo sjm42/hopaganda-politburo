@@ -20,9 +20,9 @@ use crate::{
 mod management;
 pub use management::Kick;
 pub use management::{
-    Availability, BackupRow, COMMAND_TTL_MS, Collection, Delivery, DisplayRow, EnrollmentRow, FirmwareEntry,
-    FleetGroup, HOSTNAME_HELP, ImportChoices, MqttIdentity, PairingAttempt, PendingPairing, Policy, RelayRow, Rollout,
-    Site, approved_display_status, digest, field_error, firmware_rollout,
+    Availability, BackupRow, COMMAND_TTL_MS, Collection, ContentLabel, Delivery, DisplayRow, EnrollmentRow,
+    FirmwareEntry, FleetGroup, HOSTNAME_HELP, ImportChoices, MqttIdentity, PairingAttempt, PendingPairing, Policy,
+    RelayRow, Rollout, Site, approved_display_status, digest, field_error, firmware_rollout,
 };
 
 const MIGRATIONS: &[&str] = &[

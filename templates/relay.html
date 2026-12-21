@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% block title %}Relay {{ id }} · Hopaganda Politburo{% endblock title %}
+{% block title %}Relay {% if !settings.hostname.is_empty() %}{{ settings.hostname }} · {% endif %}{{ id }} · Hopaganda Politburo{% endblock title %}
 {% block scripts %}<script src="/assets/content.js?v={{ crate::pages::asset_tag() }}" defer></script>{% endblock scripts %}
 {% block content %}
   <header class="page-heading">
     <div class="row">
       <div data-live id="relay-heading">
-        <h1>Relay <span class="device-id">{{ id }}</span></h1>
+        <h1>Relay {% if !settings.hostname.is_empty() %}{{ settings.hostname }} · {% endif %}<span class="device-id">{{ id }}</span></h1>
         {% if let Some(address) = address %}<p class="hint">Local web interface <a href="http://{{ address }}/" target="_blank" rel="noopener noreferrer">{{ address }}</a></p>{% endif %}
       </div>
       <nav class="section-links" aria-label="On this page">

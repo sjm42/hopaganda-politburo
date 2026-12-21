@@ -18,7 +18,7 @@
         {% for relay in relays %}
         <li>
           <div class="record-heading">
-            <a class="device-id" href="/manage/relays/{{ relay.relay }}">{{ relay.relay }}</a>
+            <a href="/manage/relays/{{ relay.relay }}">{% if !relay.hostname.is_empty() %}{{ relay.hostname }} · {% endif %}<span class="device-id">{{ relay.relay }}</span></a>
             {% if relay.revoked.is_some() %}<span class="badge danger">Revoked</span>
             {% elif relay.fenced %}<span class="badge warn">Publishing fenced</span>{% endif %}
           </div>

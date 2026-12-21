@@ -10,8 +10,8 @@ use serde::Serialize;
 use crate::{
     files::Firmware,
     storage::{
-        Availability, BackupRow, ContentEntry, Delivery, DisplayRow, EnrollmentRow, FirmwareEntry, FleetGroup,
-        PendingPairing, RelayRow, Rollout, Site,
+        Availability, BackupRow, ContentEntry, ContentLabel, Delivery, DisplayRow, EnrollmentRow, FirmwareEntry,
+        FleetGroup, PendingPairing, RelayRow, Rollout, Site,
     },
 };
 
@@ -159,6 +159,8 @@ pub struct RelayPage {
     pub pair_name: String,
     pub display_rows: Vec<DisplayRow>,
     pub relay_content_revision: Option<u64>,
+    /// The relay's default content, named for the display status.
+    pub content: Option<ContentLabel>,
     pub backups: Vec<BackupRow>,
     pub status: Vec<ObservationRow>,
 }
