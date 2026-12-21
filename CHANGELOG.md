@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Display status shows the running firmware and the assigned package side by side as version and build, instead of
+  "Matches assigned package" or "Different version". The comparison went by version only, so another build of the
+  same version read as a match. A note now explains the cases versions do not: a package for another model, and
+  another build of the running version, which relays never offer.
+
 ## 1.8.0 (2026-12-21)
 
 - The relay policy's time zone field lists all 488 tz database zones by name, from the shared protocol table that

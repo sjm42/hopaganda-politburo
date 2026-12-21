@@ -119,10 +119,36 @@ pub struct DisplayRow {
     pub adoption: Option<&'static str>,
     pub stored_current: Option<&'static str>,
     pub applied_current: Option<&'static str>,
-    pub package_version: Option<String>,
+    /// The assigned display package as `version · build`.
+    pub package: Option<String>,
     pub deadline_ms: Option<u64>,
     pub missing: bool,
-    pub firmware_match: Option<&'static str>,
+    /// Why the relay will not offer the assigned package, when the versions alone do not show it.
+    pub firmware_note: Option<&'static str>,
+}
+
+/// A firmware version with its build when known, such as `1.5.0 · build a4ba3527`.
+pub fn version_build(version: &str, build: Option<&str>) -> String {
+    match build {
+        Some(build) => format!("{version} · build {build}"),
+        None => version.to_owned(),
+    }
+}
+
+/// Why a display will not be offered `package`, when versions and builds side by side do not say it: another model, or
+/// another build of the version it runs, which relays never offer.
+fn firmware_note(package: &Firmware, model: &str, version: &str, build: Option<&str>) -> Option<&'static str> {
+    if package.model != model {
+        Some("The package is for another model.")
+    } else if package.version == version
+        && package.build.is_some()
+        && build.is_some()
+        && package.build.as_deref() != build
+    {
+        Some("Same version, another build: relays offer only a newer version.")
+    } else {
+        None
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -268,14 +294,8 @@ pub fn approved_display_status(
                 .zip(report.as_ref())
                 .and_then(|(cadence, report)| cadence.deadline_ms(report));
             let applied = observation.and_then(|row| row["applied"].as_u64());
-            let firmware_match = assigned_package.zip(report.as_ref()).map(|(file, report)| {
-                if file.model != report.model {
-                    "Different model"
-                } else if file.version == report.firmware {
-                    "Matches assigned package"
-                } else {
-                    "Different version"
-                }
+            let firmware_note = assigned_package.zip(report.as_ref()).and_then(|(file, report)| {
+                firmware_note(file, &report.model, &report.firmware, report.build.as_deref())
             });
             Ok(DisplayRow {
                 display: pairing.display,
@@ -296,8 +316,8 @@ pub fn approved_display_status(
                 stored_current: matches_current(current, report.as_ref().and_then(|r| r.content.stored)),
                 applied_current: matches_current(current, applied),
                 applied_revision: applied,
-                package_version: assigned_package.map(|file| file.version.clone()),
-                firmware_match,
+                package: assigned_package.map(|file| version_build(&file.version, file.build.as_deref())),
+                firmware_note,
                 deadline_ms,
                 missing: deadline_ms.is_some_and(|deadline| now_ms > deadline),
                 report,
@@ -611,5 +631,31 @@ impl Database {
                 .as_ref()
                 .map_or(stored_content.0, |report| report.content_revision),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{firmware_note, version_build};
+    use crate::files::Firmware;
+
+    #[test]
+    fn firmware_notes_explain_only_what_versions_do_not() {
+        let package = Firmware {
+            digest: String::new(),
+            kind: "display".into(),
+            size: 0,
+            model: "E1002".into(),
+            version: "1.5.0".into(),
+            build: Some("a4ba3527".into()),
+        };
+        assert_eq!(version_build("1.5.0", Some("a4ba3527")), "1.5.0 · build a4ba3527");
+        assert_eq!(version_build("1.5.0", None), "1.5.0");
+        let note = |model, version, build| firmware_note(&package, model, version, build);
+        assert_eq!(note("E1002", "1.5.0", Some("a4ba3527")), None);
+        assert_eq!(note("E1002", "1.4.0", Some("0a0b0c0d")), None);
+        assert_eq!(note("E1002", "1.5.0", None), None);
+        assert!(note("E1002", "1.5.0", Some("a7e6603f")).is_some_and(|n| n.contains("another build")));
+        assert!(note("E1003", "1.5.0", None).is_some_and(|n| n.contains("another model")));
     }
 }

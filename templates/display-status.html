@@ -29,9 +29,12 @@
         <dt>Signal</dt><dd>
           {% if let Some(report) = sign.report %}{% if let Some(rssi_dbm) = report.rssi_dbm %}{{ rssi_dbm }} dBm
           {% else %}Unknown{% endif %}{% else %}Unknown{% endif %}</dd>
-        {% if let Some(package_version) = sign.package_version %}
-        <dt>Assigned package</dt><dd>{{ package_version }}</dd>
-        <dt>Firmware comparison</dt><dd>{{ sign.firmware_match|assigned_or("Unknown") }}</dd>
+        {% if let Some(package) = sign.package %}
+        <dt>Running firmware</dt><dd>
+          {% if let Some(report) = sign.report %}{{ crate::storage::version_build(report.firmware, report.build.as_deref()) }}
+          {% else %}{{ sign.firmware }} at pairing{% endif %}</dd>
+        <dt>Assigned package</dt><dd>{{ package }}
+          {% if let Some(note) = sign.firmware_note %}<small>{{ note }}</small>{% endif %}</dd>
         {% endif %}
         <dt>Settings</dt><dd>{{ sign.adoption|assigned_or("Unknown") }}</dd>
         <dt>Stored current content</dt><dd>{{ sign.stored_current|assigned_or("Unknown") }}
