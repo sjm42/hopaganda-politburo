@@ -27,6 +27,7 @@ use crate::{
     auth::Auth,
     broker::{self, CentralAccount},
     device::Api,
+    error::Error,
     http, mqtt,
     operator::Setup,
     storage::{ImportChoices, MqttIdentity, Storage},
@@ -957,6 +958,105 @@ fn relay_file() -> Vec<u8> {
     bytes
 }
 
+#[test]
+fn firmware_builds_come_from_the_image_and_the_first_package_block() {
+    let mut image = relay_file();
+    image[176..208].copy_from_slice(&[0xab; 32]);
+    assert_eq!(
+        crate::files::firmware_info(&image).unwrap().build.as_deref(),
+        Some("abababab")
+    );
+    assert_eq!(crate::files::firmware_info(&relay_file()).unwrap().build, None);
+    let block = miniz_oxide::deflate::compress_to_vec_zlib(&image, 6);
+    let length = u32::try_from(block.len()).unwrap();
+    let image_bytes = u32::try_from(image.len()).unwrap();
+    let mut package = firmware::encode_header(
+        "E1002",
+        firmware::DISPLAY_PROJECT,
+        "1.3.0",
+        image_bytes,
+        &[9; 32],
+        &[length],
+    )
+    .unwrap();
+    package.extend(block);
+    assert_eq!(crate::files::firmware_build(&package).as_deref(), Some("abababab"));
+}
+
+#[tokio::test]
+async fn latest_firmware_follows_uploads_and_assigned_files_cannot_be_deleted() {
+    let temp = tempdir().unwrap();
+    let (store, _) = Storage::open(temp.path(), false).await.unwrap();
+    let broker = broker_access();
+    let api = Api::new(store.clone(), broker.clone()).router();
+    enrolled(&store, &api, &broker, RELAY_A, 15).await;
+    let rebuild = {
+        let mut bytes =
+            firmware::encode_header("E1002", firmware::DISPLAY_PROJECT, "1.3.0", 400, &[8; 32], &[3]).unwrap();
+        bytes.extend([1, 2, 3]);
+        bytes
+    };
+    let (first, newer, older, same, list) = store
+        .call(move |db| {
+            Box::pin(async move {
+                let first = db.store_firmware(display_file("1.2.3")).await?;
+                db.set_firmware_latest(RELAY_A, [false, true]).await?;
+                let newer = db.store_firmware(display_file("1.3.0")).await?;
+                let after_newer = db.relay_policy(RELAY_A).await?.relay_settings.display_firmware;
+                let older = db.store_firmware(display_file("1.2.9")).await?;
+                let after_older = db.relay_policy(RELAY_A).await?.relay_settings.display_firmware;
+                assert_eq!(after_newer, after_older, "an older upload does not replace the latest");
+                let same = db.store_firmware(rebuild).await?;
+                let list = db.firmware_list().await?;
+                Ok((first, newer, older, same, (after_newer, list)))
+            })
+        })
+        .await
+        .unwrap();
+    let (after_newer, list) = list;
+    assert_eq!(
+        after_newer,
+        Some(crate::files::package(&newer.digest, newer.size).unwrap())
+    );
+    let digests: Vec<_> = list.iter().map(|entry| entry.file.digest.as_str()).collect();
+    assert_eq!(
+        digests,
+        [&same.digest, &older.digest, &newer.digest, &first.digest],
+        "newest upload first"
+    );
+    let in_use: Vec<_> = list.iter().map(|entry| (entry.assigned, entry.latest)).collect();
+    assert_eq!(
+        in_use,
+        [(1, 1), (0, 0), (0, 0), (0, 0)],
+        "a rebuild of the same version is the latest"
+    );
+    assert!(list.iter().all(|entry| entry.uploaded.is_some()));
+
+    let stored = temp.path().join("firmware");
+    let delete = |digest: String| {
+        let store = store.clone();
+        async move {
+            store
+                .call(move |db| Box::pin(async move { db.delete_firmware(&digest).await }))
+                .await
+        }
+    };
+    assert!(matches!(delete(same.digest.clone()).await, Err(Error::Conflict(_))));
+    assert!(stored.join(&same.digest).exists());
+    delete(first.digest.clone()).await.unwrap();
+    assert!(!stored.join(&first.digest).exists());
+    assert!(matches!(delete(first.digest.clone()).await, Err(Error::NotFound)));
+    assert!(matches!(delete("../firmware".into()).await, Err(Error::NotFound)));
+    store
+        .call(|db| Box::pin(db.set_firmware_latest(RELAY_A, [false, false])))
+        .await
+        .unwrap();
+    assert!(
+        matches!(delete(same.digest.clone()).await, Err(Error::Conflict(_))),
+        "still named explicitly"
+    );
+}
+
 #[tokio::test]
 async fn firmware_upload_assignment_scope_history_and_ranges() {
     let temp = tempdir().unwrap();
@@ -1768,7 +1868,7 @@ async fn display_status_preserves_application_and_checks_identity_and_revision()
             "Rolled back</span>".into(),
             "Invalid</span>".into(),
             "Matches current assignment".into(),
-            "Different digest from current assignment".into(),
+            "Different file from current assignment".into(),
             image.digest.clone(),
             package.digest.clone(),
             "Matches assigned package".into(),

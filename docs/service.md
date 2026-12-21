@@ -20,7 +20,7 @@ continues to talk to its bound relay.
 | Associations | Approved displays per relay with their names, under their own revision |
 | Publication | Latest pending operation per relay topic, including retained deletions, with a generation for acknowledgement |
 | Delivery | Latest relay acceptance and per-sign storage/application evidence, observation time and latest revision-specific error |
-| Firmware | Stored display packages and relay images by SHA-256, size, product, model and version. The file each relay offers its displays and the image it runs, as part of its settings revision. |
+| Firmware | Stored display packages and relay images by SHA-256, size, product, model, version, build and upload time. The file each relay offers its displays and the image it runs, as part of its settings revision. |
 | Archived relay backup | Relay ID, upload time, archive format/firmware, size and digest, with the original archive stored separately |
 | Audit | Actor, action, resource ID, revision and time. Keep credential values and full payloads out of operational logs. |
 
@@ -274,6 +274,13 @@ equivalent pixels from an actual content mismatch.
 The despot assigns firmware per relay: the relay image and the display package it offers. Status compares each
 device's reported version with that assignment and shows the relay's package state (fetching, ready, pending,
 running, invalid or rolled back). [Firmware packages](https://github.com/sjm42/hopaganda-proto/blob/master/docs/device-api.md#firmware-packages)
+
+Relay management lists stored files newest upload first, with upload time, version, build (the first four bytes of
+the image's ELF SHA-256, as devices report it) and the number of relay policies using each file. Identical bytes are
+one file. A file no policy names can be deleted; one in use cannot. A policy can follow **Latest** for either kind:
+the highest version, the newest upload among equal versions. Each new upload of that kind publishes a new settings
+revision to the relays following it. An older version uploaded later never replaces the latest, because relays
+install whatever image their policy names, older ones included.
 
 ## Retire a sign
 

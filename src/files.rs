@@ -23,6 +23,48 @@ pub struct Firmware {
     pub size: u32,
     pub model: String,
     pub version: String,
+    /// The short build, the first four bytes of the ELF SHA-256 in hex, as relays and displays report it.
+    pub build: Option<String>,
+}
+
+/// The short build of a relay image or display package, from the application descriptor. A display package keeps it in
+/// its first compressed block.
+pub fn firmware_build(bytes: &[u8]) -> Option<String> {
+    let build = if bytes.starts_with(&firmware::MAGIC) {
+        let header = firmware::Header::parse(bytes).ok()?;
+        let start = header.header_bytes as usize;
+        let first = bytes.get(start..start + header.stream_bytes(0) as usize)?;
+        let image =
+            miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(first, firmware::BLOCK_BYTES as usize).ok()?;
+        firmware::app_build(&image)?
+    } else {
+        firmware::app_build(bytes)?
+    };
+    Some(hex::encode(&build[..4]))
+}
+
+/// The file a policy following "latest" takes from `files`, newest upload first: the highest version of `kind`, the
+/// newest upload among equal versions. Versions compare by their dotted numbers.
+pub fn latest<'a>(files: &'a [Firmware], kind: &str) -> Option<&'a Firmware> {
+    let key = |file: &Firmware| -> Vec<u64> {
+        file.version
+            .split('.')
+            .map(|part| {
+                part.chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect::<String>()
+                    .parse()
+                    .unwrap_or(0)
+            })
+            .collect()
+    };
+    files
+        .iter()
+        .filter(|file| file.kind == kind)
+        .fold(None, |best: Option<&Firmware>, file| match best {
+            Some(best) if key(best) >= key(file) => Some(best),
+            _ => Some(file),
+        })
 }
 
 pub fn firmware_info(bytes: &[u8]) -> Result<Firmware> {
@@ -53,6 +95,7 @@ pub fn firmware_info(bytes: &[u8]) -> Result<Firmware> {
         size: u32::try_from(bytes.len())?,
         model: model.into(),
         version: version.into(),
+        build: firmware_build(bytes),
     })
 }
 

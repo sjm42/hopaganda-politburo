@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- List firmware newest upload first with upload time, build and the number of relay policies using each file.
+  Delete unused files. Migration 7 adds the build and the policy flags; builds of earlier uploads are read once from
+  the stored files.
+- Let a relay policy follow **Latest** for its relay image and display package: the highest version, the newest
+  upload among equal versions. New uploads roll out to following relays.
+- Show the assigned and reported firmware by version and build with a shortened file digest.
+
 ## 1.1.0 (2026-12-21)
 
 - Send signed-out page requests, such as a reload after a restart, to the sign-in page, and return to the page

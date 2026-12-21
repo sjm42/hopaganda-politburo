@@ -131,14 +131,27 @@
       {% for file in files %}
       <li>
         <div class="record-heading">
-          <h3>{{ file.model }} · {{ file.version }}</h3>
+          <h3>{{ file.model }} · {{ file.version }}{% if file.build %} · build {{ file.build }}{% endif %}</h3>
           <span class="badge kind">{{ file.kind }}</span>
+          {% if file.assigned %}<span class="badge on">In use by {{ file.assigned }} {% if file.assigned == 1 %}relay{% else %}relays{% endif %}</span>{% endif %}
         </div>
-        <p class="hint">{{ file.size }} bytes</p>
+        <p class="hint">
+          Uploaded {% if file.uploaded %}<time datetime="{{ file.uploaded.datetime }}">{{ file.uploaded.utc }}</time>
+          · {{ file.uploaded.age }}{% else %}at an unknown time{% endif %} · {{ file.size }} bytes
+          {% if file.latest %} · {{ file.latest }} following latest{% endif %}
+        </p>
         <dl class="fingerprint">
           <dt>SHA-256</dt>
           <dd><code>{{ file.digest }}</code></dd>
         </dl>
+        {% if file.assigned %}
+        <p class="hint">Assign another file to its relays before deleting it.</p>
+        {% else %}
+        <form method="post" action="/manage/firmware/{{ file.digest }}/delete">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button type="submit" class="danger-button">Delete</button>
+        </form>
+        {% endif %}
       </li>
       {% endfor %}
     </ul>

@@ -82,14 +82,14 @@ pub struct DisplayRow {
     firmware_match: Option<&'static str>,
 }
 
-#[derive(Serialize)]
-struct CheckIn {
+#[derive(Debug, Serialize)]
+pub struct CheckIn {
     datetime: String,
     utc: String,
     age: String,
 }
 
-fn check_in(observed_ms: u64, now_ms: u64) -> Option<CheckIn> {
+pub(super) fn check_in(observed_ms: u64, now_ms: u64) -> Option<CheckIn> {
     let instant = OffsetDateTime::from_unix_timestamp(i64::try_from(observed_ms / 1000).ok()?).ok()?;
     let date = instant.date();
     let clock = format!("{:02}:{:02}:{:02}", instant.hour(), instant.minute(), instant.second());
@@ -120,7 +120,19 @@ pub struct Rollout {
     assigned: Option<FirmwarePackage>,
     pub file: Option<Firmware>,
     reported: Option<PackageStatus>,
+    /// The stored file the relay reports, when Politburo has it.
+    reported_file: Option<Firmware>,
+    /// File digests in full, for a tooltip, and shortened for the page.
+    assigned_digest: Option<[String; 2]>,
+    reported_digest: Option<[String; 2]>,
     matches_assignment: Option<bool>,
+}
+
+/// A file digest in full and as its first twelve hex digits.
+fn digest_text(digest: &managed::Fingerprint) -> [String; 2] {
+    let full = hex::encode(digest.0);
+    let short = format!("{}…", &full[..12]);
+    [full, short]
 }
 
 fn rollout(policy: &RelaySettings, status: Option<&RelayStatus>, files: &[Firmware]) -> [Rollout; 2] {
@@ -139,13 +151,14 @@ fn rollout(policy: &RelaySettings, status: Option<&RelayStatus>, files: &[Firmwa
         ),
     ]
     .map(|(label, kind, assigned, reported)| {
-        let file = assigned.and_then(|package| {
-            let digest = hex::encode(package.sha256.0);
+        let stored = |sha256: &managed::Fingerprint| {
+            let digest = hex::encode(sha256.0);
             files
                 .iter()
                 .find(|file| file.kind == kind && file.digest == digest)
                 .cloned()
-        });
+        };
+        let file = assigned.and_then(|package| stored(&package.sha256));
         Rollout {
             label,
             field: if kind == "relay" {
@@ -156,6 +169,9 @@ fn rollout(policy: &RelaySettings, status: Option<&RelayStatus>, files: &[Firmwa
             assigned,
             file,
             reported,
+            reported_file: reported.and_then(|status| stored(&status.sha256)),
+            assigned_digest: assigned.map(|package| digest_text(&package.sha256)),
+            reported_digest: reported.map(|status| digest_text(&status.sha256)),
             matches_assignment: assigned.zip(reported).map(|(a, r)| a.sha256 == r.sha256),
         }
     })

@@ -53,6 +53,7 @@ pub fn routes() -> Router<Operator> {
             "/manage/firmware",
             post(upload).layer(DefaultBodyLimit::max(MAX_PACKAGE_BYTES as usize + 16 * 1024)),
         )
+        .route("/manage/firmware/{digest}/delete", post(delete_firmware))
 }
 
 async fn fleet(State(app): State<Operator>, headers: HeaderMap) -> Result<Html<String>> {
@@ -75,7 +76,7 @@ async fn index(State(app): State<Operator>, headers: HeaderMap) -> Result<Html<S
                     window,
                     enrollments,
                     db.relay_rows().await?,
-                    db.firmware_rows().await?,
+                    db.firmware_list().await?,
                     crate::storage::now_ms()?,
                 ))
             })
@@ -185,6 +186,7 @@ async fn render_relay(
             })
         })
         .await?;
+    let firmware_latest = app.storage.call(move |db| Box::pin(db.firmware_latest(id))).await?;
     let no_personal = hopaganda_proto::managed::display_profiles(&policy.relay_settings.wifi).is_empty();
     let rollout = crate::storage::firmware_rollout(&policy.relay_settings, &status, &files)?;
     let mut context = view(checked);
@@ -227,6 +229,7 @@ async fn render_relay(
             "display_firmware": settings.display_firmware,
         }),
     );
+    context.insert("firmware_latest", &firmware_latest);
     context.insert("wifi", &serde_json::to_string_pretty(&settings.wifi)?);
     context.insert("defaults", &serde_json::to_string_pretty(&policy.display_defaults)?);
     context.insert("no_personal", &no_personal);
@@ -383,6 +386,11 @@ async fn save_policy(app: &Operator, id: DeviceId, form: Settings) -> Result<()>
                     if digest.is_empty() {
                         return Ok(None);
                     }
+                    if digest == "latest" {
+                        let latest = crate::files::latest(&stored, kind)
+                            .ok_or_else(|| field_error(field, "No firmware file of this type is uploaded yet."))?;
+                        return files::package(&latest.digest, latest.size).map(Some);
+                    }
                     let firmware = stored
                         .iter()
                         .find(|file| file.digest == digest && file.kind == kind)
@@ -409,7 +417,9 @@ async fn save_policy(app: &Operator, id: DeviceId, form: Settings) -> Result<()>
                         .filter(|_| form.clear_display_admin.is_none())
                 });
                 policy.display_defaults = defaults;
-                db.set_policy(id, policy).await
+                db.set_policy(id, policy).await?;
+                db.set_firmware_latest(id, [form.relay_firmware == "latest", form.display_firmware == "latest"])
+                    .await
             })
         })
         .await
@@ -474,6 +484,19 @@ async fn retire_display(
         .call(move |db| Box::pin(db.retire_display(relay, display)))
         .await?;
     Ok(relay_redirect(relay))
+}
+
+async fn delete_firmware(
+    State(app): State<Operator>,
+    Path(digest): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<Change>,
+) -> Result<Redirect> {
+    verify(&app, &headers, &form.csrf)?;
+    app.storage
+        .call(move |db| Box::pin(async move { db.delete_firmware(&digest).await }))
+        .await?;
+    Ok(Redirect::to("/manage#firmware"))
 }
 
 #[derive(Deserialize)]

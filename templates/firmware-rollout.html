@@ -5,8 +5,9 @@
     <dl class="display-readings">
       <dt>Assigned</dt>
       <dd>{% if item.assigned %}
-        {% if item.file %}{{ item.file.model }} · {{ item.file.version }}{% else %}Unknown version{% endif %}
-        <small><code>{{ item.assigned.sha256 }}</code></small>
+        {% if item.file %}{{ item.file.model }} · {{ item.file.version }}{% if item.file.build %} · build {{ item.file.build }}{% endif %}
+        {% else %}Unknown file{% endif %}
+        <small>File <code title="{{ item.assigned_digest[0] }}">{{ item.assigned_digest[1] }}</code></small>
         {% else %}None{% endif %}
       </dd>
       <dt>Reported</dt>
@@ -14,9 +15,10 @@
         {% if item.reported.state == "rolled_back" %}<span class="badge danger">Rolled back</span>
         {% elif item.reported.state == "invalid" %}<span class="badge danger">Invalid</span>
         {% else %}<span class="badge kind">{{ item.reported.state }}</span>{% endif %}
-        <small><code>{{ item.reported.sha256 }}</code></small>
+        <small>{% if item.reported_file %}{{ item.reported_file.version }}{% if item.reported_file.build %} · build {{ item.reported_file.build }}{% endif %} · {% endif %}File
+          <code title="{{ item.reported_digest[0] }}">{{ item.reported_digest[1] }}</code></small>
         {% if item.assigned %}
-          <small>{% if item.matches_assignment %}Matches current assignment{% else %}Different digest from current assignment{% endif %}</small>
+          <small>{% if item.matches_assignment %}Matches current assignment{% else %}Different file from current assignment{% endif %}</small>
         {% endif %}
         {% else %}Unknown{% endif %}
       </dd>

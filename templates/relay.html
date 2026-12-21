@@ -178,19 +178,21 @@
         <div class="fields wide-fields">
           <label>Relay image
             <select id="policy-relay_firmware" name="relay_firmware"{% if policy_error and policy_error.field == "relay_firmware" %} aria-invalid="true" aria-errormessage="policy-error"{% endif %}><option value="">Keep running image</option>
+              <option value="latest"{% if firmware_latest[0] %} selected{% endif %}>Latest: highest version, newest upload</option>
               {% for file in files %}{% if file.kind == "relay" %}
               <option value="{{ file.digest }}"
-                {% if settings.relay_firmware and settings.relay_firmware.sha256 == file.digest %}selected{% endif %}>
-                {{ file.version }} · {{ file.digest }}</option>
+                {% if not firmware_latest[0] and settings.relay_firmware and settings.relay_firmware.sha256 == file.digest %}selected{% endif %}>
+                {{ file.version }}{% if file.build %} · build {{ file.build }}{% endif %} · {{ file.digest }}</option>
               {% endif %}{% endfor %}
             </select>
           </label>
           <label>Display package
             <select id="policy-display_firmware" name="display_firmware"{% if policy_error and policy_error.field == "display_firmware" %} aria-invalid="true" aria-errormessage="policy-error"{% endif %}><option value="">Offer no package</option>
+              <option value="latest"{% if firmware_latest[1] %} selected{% endif %}>Latest: highest version, newest upload</option>
               {% for file in files %}{% if file.kind == "display" %}
               <option value="{{ file.digest }}"
-                {% if settings.display_firmware and settings.display_firmware.sha256 == file.digest %}selected{% endif %}>
-                {{ file.model }} · {{ file.version }} · {{ file.digest }}</option>
+                {% if not firmware_latest[1] and settings.display_firmware and settings.display_firmware.sha256 == file.digest %}selected{% endif %}>
+                {{ file.model }} · {{ file.version }}{% if file.build %} · build {{ file.build }}{% endif %} · {{ file.digest }}</option>
               {% endif %}{% endfor %}
             </select>
           </label>

@@ -19,6 +19,7 @@ hopaganda-render = { path = "../hopaganda-render", features = ["proto", "png"] }
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["service", "tokio"] }
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 reqwest = { version = "0.13", default-features = false }
 rpassword = "7"
 rumqttc = { version = "0.25", default-features = false, features = ["use-rustls-no-provider"] }

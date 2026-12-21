@@ -22,7 +22,9 @@ address link to their local web interface from Fleet, Relay management and the r
 Expand approved displays in **Fleet**, or open a relay, to see check-in, power, settings adoption and content evidence.
 Check-in deadlines use the last confirmed settings and maximum jitter. After removing a sign over BLE, retire it on
 the relay page to stop counting it as missing.
-Firmware rollout shows the assigned and reported digests and flags invalid packages or relay rollback.
+Firmware rollout shows the assigned and reported files by version and build and flags invalid packages or relay
+rollback. Relay management lists uploads newest first with their build and use count; unused files can be deleted,
+and a policy can follow the latest upload of each kind.
 The relay page lists and downloads private backup archives. Retention defaults to 30 days and keeps the latest
 archive for each active relay. Restore stays on the relay's local admin UI. [Backup operation](docs/service.md#relay-backup-archive)
 Relay policy errors identify the affected field and keep the draft open for correction. Politburo queues configs
