@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A "Politburo" banner in the page header, between the wordmark and **Sign out**, in the wordmark's condensed
+  capitals over its red rule. Narrow screens leave it out.
+
 ## 1.6.0 (2026-12-21)
 
 - Name relays by their assigned hostname, as displays by their names: `hostname · relay ID` on Fleet, relay

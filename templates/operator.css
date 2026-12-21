@@ -61,6 +61,35 @@ body {
   overflow: hidden;
 }
 
+/* The service's name beside the wordmark, in its condensed capitals over the same red rule. */
+.banner {
+  margin: 0 auto;
+  padding-left: 0.06em;
+  color: var(--text);
+  font-family: Oswald, "Bebas Neue", "League Gothic", Anton, Impact, "Arial Narrow", "Noto Sans ExtraCondensed Black",
+    "Noto Sans ExtraCondensed", "Noto Sans Condensed", sans-serif;
+  font-size: clamp(2.6rem, 5.5vw, 4rem);
+  font-stretch: condensed;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  line-height: 0.95;
+  text-transform: uppercase;
+}
+
+.banner::after {
+  content: "";
+  display: block;
+  height: 6px;
+  margin: 0.1em 0.06em 0 -0.06em;
+  background: var(--accent);
+}
+
+@media (max-width: 760px) {
+  .banner {
+    display: none;
+  }
+}
+
 .brand img {
   position: absolute;
   width: 117.647%;
