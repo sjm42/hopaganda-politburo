@@ -1,6 +1,7 @@
 mod auth;
 mod broker;
 mod changes;
+mod commands;
 mod content;
 mod device;
 mod error;
@@ -181,7 +182,8 @@ async fn serve(config: Config) -> Result<()> {
         .call(|db| Box::pin(db.password()))
         .await
         .context("load despot password")?;
-    let operator = http::operator(
+    let commands = commands::Commands::default();
+    let operator = http::operator_with(
         storage.clone(),
         auth::Auth::new(hash)?,
         Some(operator::Setup {
@@ -189,6 +191,7 @@ async fn serve(config: Config) -> Result<()> {
             fingerprint: device_identity.fingerprint,
             enrollment_url: device_identity.enrollment_url,
         }),
+        commands.clone(),
     )?;
     let device = device::Api::new(storage.clone(), broker_access).router();
     let callbacks = broker::callbacks(storage.clone(), central);
@@ -200,7 +203,7 @@ async fn serve(config: Config) -> Result<()> {
         result = tls::serve(device_listener, device_tls, device) => result.context("device listener stopped"),
         result = axum::serve(callback, callbacks) => result.context("broker callback listener stopped"),
         result = management.run(storage.clone()) => result.context("broker revocation worker stopped"),
-        result = mqtt::run(storage.clone(), broker) => result.context("MQTT worker stopped"),
+        result = mqtt::run(storage.clone(), broker, commands) => result.context("MQTT worker stopped"),
         result = &mut owner => {
             result.context("storage task failed")?;
             anyhow::bail!("storage task stopped");

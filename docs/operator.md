@@ -18,11 +18,19 @@ devices and change assignments. The example site is North Gallery, with an Entra
 
 ## Pair and name the Entrance sign
 
-1. Open a physical pairing window on the North Gallery relay and pair the sign using the normal BLE procedure.
-2. Open **Display pairings** on that relay's Politburo page. Match the display ID in **Pending**, name it
-   `entrance` and approve it. The display starts receiving managed content after the relay takes the approved
-   list and the display checks in again.
-3. Use **Approved display status** to check the last check-in and whether settings are adopted. Use simple
+1. Press green on the new sign and read the six-digit code it shows. Someone on site can read it to you.
+2. Open **Display pairings** on the North Gallery relay's Politburo page. Under **Pair a display** type the code,
+   name it `entrance` and select **Pair**. Politburo sends the code to the relay, which opens its pairing window
+   for five minutes, and the page follows the window. When the sign pairs it is approved as `entrance` at once:
+   typing its code was the approval. If the name is taken by then, the sign keeps the relay's name for it or its
+   default name; rename it under **Approved**.
+3. If pairing fails three times the relay closes the window and the sign draws a new code. Use **Cancel pairing**
+   to stop a window you opened. The form needs relay firmware that offers it, the relay online and Politburo
+   connected to the broker; otherwise the page says why.
+4. **Fallback:** type the code on the relay's local **Displays** page instead. The sign then waits under
+   **Pending** on the relay's Politburo page: match its display ID, name it and approve it. The display starts
+   receiving managed content after the relay takes the approved list and the display checks in again.
+5. Use **Approved display status** to check the last check-in and whether settings are adopted. Use simple
    names during a mixed firmware rollout. [Relay and display settings](service.md#managed-settings-and-check-in-cadence)
 
 ## Publish and check content

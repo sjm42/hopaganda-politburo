@@ -160,10 +160,27 @@ pub(crate) struct Operator {
     pub(crate) storage: Storage,
     pub(crate) auth: Auth,
     pub(crate) setup: Option<crate::operator::Setup>,
+    pub(crate) commands: crate::commands::Commands,
 }
 
+#[cfg(test)]
 pub fn operator(storage: Storage, auth: Auth, setup: Option<crate::operator::Setup>) -> Result<Router> {
-    let state = Operator { storage, auth, setup };
+    operator_with(storage, auth, setup, crate::commands::Commands::default())
+}
+
+/// The operator router. `commands` is shared with the MQTT session, which publishes what the pages queue.
+pub fn operator_with(
+    storage: Storage,
+    auth: Auth,
+    setup: Option<crate::operator::Setup>,
+    commands: crate::commands::Commands,
+) -> Result<Router> {
+    let state = Operator {
+        storage,
+        auth,
+        setup,
+        commands,
+    };
     let api = Router::new()
         .route("/api/v1/session", get(session_info))
         .route("/api/v1/changes", get(changes))

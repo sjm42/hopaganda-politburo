@@ -80,6 +80,16 @@ publishing for a relay whose reported mark is ahead of Politburo's clock.
   retained `relay/R/displays` topic with its own revision. Approving a display or renaming it does not bump the
   settings revision.
 
+## Pairing from Politburo (D12)
+
+- **D12.** The despot can pair a display from Politburo: the display's code goes to the relay in a one-time
+  `relay/R/command`, never retained, and a display that enrolls in that window is approved at once. Typing the code
+  proves the despot read it from the display, so pairing and approval happen in one place. The code lives only in
+  that command: Politburo keeps a request row without it, logs nothing of it, and `Debug` output hides it. The
+  relay's local pairing remains, with approval in Politburo as in D10, for when Politburo or the broker cannot be
+  reached or the person on site has no Politburo login. A request approves one display, only on its own relay,
+  only while its window may be open or, for a display the relay reported enrolling, within a day.
+
 ## Relay replacement from backup
 
 A backup restored on new hardware gives a functionally identical relay:

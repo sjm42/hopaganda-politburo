@@ -123,7 +123,8 @@ async fn authorize(State(app): State<Callbacks>, form: std::result::Result<Form<
     if app.central.matches(&form.username, &form.clientid) {
         return permission(match form.access.as_str() {
             "1" => mqtt::REPORT_FILTERS.contains(&form.topic.as_str()),
-            "2" => mqtt::topic(&form.topic).is_some_and(|(_, suffix)| matches!(suffix, "set" | "config" | "displays")),
+            "2" => mqtt::topic(&form.topic)
+                .is_some_and(|(_, suffix)| matches!(suffix, "set" | "config" | "displays" | "command")),
             _ => false,
         });
     }
@@ -154,13 +155,15 @@ fn relay(user: &str, client: &str) -> Option<DeviceId> {
 
 fn scope(access: &str, suffix: &str) -> bool {
     match access {
-        "1" => matches!(suffix, "set" | "config" | "displays"),
+        "1" => matches!(suffix, "set" | "config" | "displays" | "command"),
         "2" => {
-            matches!(suffix, "reported" | "config/reported" | "status" | "availability")
-                || suffix
-                    .strip_prefix("display/")
-                    .and_then(|s| s.strip_suffix("/status"))
-                    .is_some_and(|d| d.parse::<DeviceId>().is_ok())
+            matches!(
+                suffix,
+                "reported" | "config/reported" | "command/reported" | "status" | "availability"
+            ) || suffix
+                .strip_prefix("display/")
+                .and_then(|s| s.strip_suffix("/status"))
+                .is_some_and(|d| d.parse::<DeviceId>().is_ok())
         }
         _ => false,
     }

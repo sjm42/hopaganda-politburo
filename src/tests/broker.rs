@@ -54,7 +54,8 @@ rules = [
     ["allow", {{ user = "politburo", clientid = "politburo" }},
      "subscribe", [{{ eq = "hopaganda/v1/relay/+/reported" }}, {{ eq = "hopaganda/v1/relay/+/config/reported" }},
                    {{ eq = "hopaganda/v1/relay/+/status" }}, {{ eq = "hopaganda/v1/relay/+/availability" }},
-                   {{ eq = "hopaganda/v1/relay/+/display/+/status" }}]],
+                   {{ eq = "hopaganda/v1/relay/+/display/+/status" }},
+                   {{ eq = "hopaganda/v1/relay/+/command/reported" }}]],
 "#
         );
         for id in [RELAY_A, RELAY_B] {
@@ -384,6 +385,7 @@ async fn rmqtt_tls_delivery_and_restart() {
     central.spawn(mqtt::run(
         store.clone(),
         broker.options("politburo", "politburo", CENTRAL_PASSWORD),
+        Default::default(),
     ));
     drain(&store).await;
 
@@ -519,7 +521,10 @@ async fn rmqtt_managed_callbacks_and_kick() {
         device::Api,
         storage::MqttIdentity,
     };
-    use hopaganda_proto::managed::{self, Availability, RelayConfig, RelayDisplays};
+    use hopaganda_proto::managed::{
+        self, Availability, Command as RelayOp, CommandReport, CommandState, PairingCode, RelayCommand, RelayConfig,
+        RelayDisplays,
+    };
 
     let dir = tempdir().unwrap();
     let (store, _) = Storage::open(dir.path(), false).await.unwrap();
@@ -560,7 +565,9 @@ async fn rmqtt_managed_callbacks_and_kick() {
     );
     let central = broker.options("politburo", "central", CENTRAL_PASSWORD);
     let store_2 = store.clone();
-    tasks.spawn(async move { mqtt::run(store_2, central).await.unwrap() });
+    let commands = crate::commands::Commands::default();
+    let commands_2 = commands.clone();
+    tasks.spawn(async move { mqtt::run(store_2, central, commands_2).await.unwrap() });
     drain(&store).await;
 
     client
@@ -611,6 +618,93 @@ async fn rmqtt_managed_callbacks_and_kick() {
         loop {
             let evidence = store.call(|db| Box::pin(db.observed_rows(RELAY_A))).await.unwrap();
             if evidence.iter().any(|row| row["topic"] == "availability") {
+                break;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    // A pairing command reaches only its relay, unretained, and the relay's report comes back through the ACL.
+    client
+        .subscribe(format!("hopaganda/v1/relay/{RELAY_A}/command"), QoS::AtLeastOnce)
+        .await
+        .unwrap();
+    assert_eq!(
+        suback(&mut driver).await,
+        [SubscribeReasonCode::Success(QoS::AtLeastOnce)]
+    );
+    client
+        .subscribe(format!("hopaganda/v1/relay/{RELAY_B}/command"), QoS::AtLeastOnce)
+        .await
+        .unwrap();
+    assert_eq!(suback(&mut driver).await, [SubscribeReasonCode::Failure]);
+    timeout(TIMEOUT, async {
+        while !commands.connected() {
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let (request, issued) = store
+        .call(|db| Box::pin(db.start_pairing(RELAY_A, "entrance".into())))
+        .await
+        .unwrap();
+    let issued = u64::try_from(issued).unwrap();
+    commands
+        .send(&RelayCommand {
+            v: managed::VERSION,
+            relay: RELAY_A,
+            request,
+            issued_ms: issued,
+            expires_ms: issued + 60_000,
+            op: RelayOp::Pair {
+                code: PairingCode::new("482915").unwrap(),
+            },
+        })
+        .unwrap();
+    let delivered = timeout(TIMEOUT, async {
+        loop {
+            if let Event::Incoming(Packet::Publish(publish)) = poll(&mut driver).await
+                && publish.topic.ends_with("/command")
+            {
+                break publish;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(delivered.topic, format!("hopaganda/v1/relay/{RELAY_A}/command"));
+    assert!(!delivered.retain);
+    assert_eq!(
+        managed::decode::<RelayCommand>(&delivered.payload).unwrap().request,
+        request
+    );
+    let opened = CommandReport {
+        v: managed::VERSION,
+        relay: RELAY_A,
+        request,
+        observed_ms: None,
+        state: CommandState::Opened,
+        reason: None,
+        failures: 0,
+        display: None,
+    };
+    client
+        .publish(
+            format!("hopaganda/v1/relay/{RELAY_A}/command/reported"),
+            QoS::AtLeastOnce,
+            false,
+            managed::encode(&opened).unwrap(),
+        )
+        .await
+        .unwrap();
+    timeout(TIMEOUT, async {
+        while !matches!(poll(&mut driver).await, Event::Incoming(Packet::PubAck(_))) {}
+        loop {
+            let attempt = store.call(|db| Box::pin(db.pairing_attempt(RELAY_A))).await.unwrap();
+            if attempt.is_some_and(|a| a.state == "opened") {
                 break;
             }
             sleep(Duration::from_millis(50)).await;

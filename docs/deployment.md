@@ -76,7 +76,7 @@ In another tab, the despot compares the displayed code and relay ID with the wai
 matching row. The despot can import the relay's existing display names, Wi-Fi profiles and token hashes.
 Politburo issues distinct device HTTPS and MQTT credentials to the approved pending session. The
 relay tests both connections before committing managed mode. Display pairing stays physical, with central approval
-of the association. Put the exact steps and expected results in the paste-ready runbook, then verify them on a
+of the association, given either by typing the display's code in Politburo or by approving a pending pairing. Put the exact steps and expected results in the paste-ready runbook, then verify them on a
 disposable VM and bench relay.
 
 The relay automatically uploads its backup after enrollment and restorable configuration changes. Verify that

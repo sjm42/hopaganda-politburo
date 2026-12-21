@@ -20,9 +20,9 @@ use crate::{
 mod management;
 pub use management::Kick;
 pub use management::{
-    Availability, BackupRow, Collection, Delivery, DisplayRow, EnrollmentRow, FirmwareEntry, FleetGroup, HOSTNAME_HELP,
-    ImportChoices, MqttIdentity, PendingPairing, Policy, RelayRow, Rollout, Site, approved_display_status, digest,
-    field_error, firmware_rollout,
+    Availability, BackupRow, COMMAND_TTL_MS, Collection, Delivery, DisplayRow, EnrollmentRow, FirmwareEntry,
+    FleetGroup, HOSTNAME_HELP, ImportChoices, MqttIdentity, PairingAttempt, PendingPairing, Policy, RelayRow, Rollout,
+    Site, approved_display_status, digest, field_error, firmware_rollout,
 };
 
 const MIGRATIONS: &[&str] = &[
@@ -33,6 +33,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/005_display_lifecycle.sql"),
     include_str!("../migrations/006_sites.sql"),
     include_str!("../migrations/007_firmware_latest.sql"),
+    include_str!("../migrations/008_pairing_requests.sql"),
 ];
 const DAY_MS: i64 = 86_400_000;
 pub const DEFAULT_BACKUP_RETENTION_DAYS: u32 = 30;

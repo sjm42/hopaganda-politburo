@@ -204,6 +204,39 @@
 
   <section class="panel" data-live id="pairings" aria-labelledby="pairings-title">
     <h2 id="pairings-title">Display pairings</h2>
+    <h3>Pair a display</h3>
+    {% if let Some(note) = pairing_note %}
+    <p class="hint" role="status">{{ note }}</p>
+    {% endif %}
+    {% if let Some(error) = pair_error %}
+    <p><small id="pair-error" role="alert">{{ error.message }}</small></p>
+    {% endif %}
+    {% if pairing_open %}
+    <form method="post" action="/manage/relays/{{ id }}/pairing/cancel">
+      <input type="hidden" name="csrf" value="{{ chrome.csrf }}">
+      <button type="submit">Cancel pairing</button>
+    </form>
+    {% else %}
+    {% if let Some(reason) = pair_unavailable %}
+    <p class="hint">{{ reason }}</p>
+    {% else %}
+    <p class="hint">Press green on the new display and type the six-digit code it shows. The display is approved as
+      soon as it pairs with this relay.</p>
+    <form class="compact-form" method="post" action="/manage/relays/{{ id }}/pairing" autocomplete="off">
+      <input type="hidden" name="csrf" value="{{ chrome.csrf }}">
+      <label>Code
+        <input name="code" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" required{{ self.pair_invalid("pair-code")|safe }}>
+      </label>
+      <label>Name
+        <input name="name" maxlength="{{ max_hostname_bytes }}" title="{{ hostname_help }}" data-device-name
+          value="{{ pair_name }}"{{ self.pair_invalid("pair-name")|safe }}>
+      </label>
+      <div class="actions">
+        <button type="submit" class="primary">Pair</button>
+      </div>
+    </form>
+    {% endif %}
+    {% endif %}
     {% for group in pairings %}
     <h3>{{ group.label }}</h3>
     {% if !group.rows.is_empty() %}

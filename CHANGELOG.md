@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.4.0 (2026-12-21)
+
+- Pair displays from Politburo. On a relay's page, **Pair a display** takes the six-digit code the display shows
+  and a name. Politburo sends the code to the relay in a one-time `relay/R/command` message, never retained, and the
+  relay opens its ordinary pairing window. The display that pairs is approved at once under that name, so pairing
+  and approval happen in one place. The page follows the window (open, failed, paired, approved, closed, expired,
+  cancelled or refused) and offers **Cancel pairing**. The code is never stored or logged: migration 008 keeps only
+  a request row. The relay's local pairing and approval under **Pending** still work.
+- The form appears for relays whose status lists the `remote-pairing` feature (relay firmware 1.5.0), while the relay
+  is online and Politburo is connected to the broker; otherwise the page says why.
+- The broker ACL callback lets Politburo publish `relay/R/command` and subscribe to `command/reported`, and each relay
+  subscribe to its own `command` and publish its own `command/reported`. Brokers that ask Politburo's callback, as
+  in the installation and bench guides, need no change.
+- Relay firmware 1.5.0 also works with older Politburo, without pairing from Politburo: the broker refuses its
+  command subscription, and the relay then sends none of the new fields. Update Politburo to use the feature.
+
 ## 1.3.0 (2026-12-21)
 
 - Render operator pages with Askama instead of Tera. Templates compile into the binary, so a template syntax error,

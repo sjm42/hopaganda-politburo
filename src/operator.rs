@@ -9,7 +9,7 @@ use axum::{
 use hopaganda_proto::{
     DeviceId,
     firmware::MAX_PACKAGE_BYTES,
-    managed::WifiProfile,
+    managed::{self, Command, PairingCode, RelayCommand, WifiProfile},
     settings::{DisplaySettings, TokenHash},
 };
 use serde::Deserialize;
@@ -20,7 +20,9 @@ use crate::{
     files::{self, Firmware},
     http::Operator,
     pages::{Chrome, FirmwarePage, FleetPage, ManagePage, ObservationRow, PairingGroup, PolicyError, RelayPage},
-    storage::{Availability, HOSTNAME_HELP, ImportChoices, MqttIdentity, Policy, field_error},
+    storage::{
+        Availability, COMMAND_TTL_MS, HOSTNAME_HELP, ImportChoices, MqttIdentity, PairingAttempt, Policy, field_error,
+    },
 };
 
 mod author;
@@ -46,6 +48,8 @@ pub fn routes() -> Router<Operator> {
             get(relay_page).merge(post(settings).layer(DefaultBodyLimit::max(80 * 1024))),
         )
         .route("/manage/relays/{id}/displays/{display}", post(pairing))
+        .route("/manage/relays/{id}/pairing", post(start_pairing))
+        .route("/manage/relays/{id}/pairing/cancel", post(cancel_pairing))
         .route("/manage/relays/{id}/displays/{display}/retire", post(retire_display))
         .route("/manage/relays/{id}/backups/{archive}/download", post(download_backup))
         .route("/manage/relays/{id}/revoke", post(revoke))
@@ -168,6 +172,16 @@ async fn render_relay(
     checked: &Session,
     issue: Option<(&str, &str)>,
 ) -> Result<Html<String>> {
+    render_relay_with(app, id, checked, issue, "").await
+}
+
+async fn render_relay_with(
+    app: &Operator,
+    id: DeviceId,
+    checked: &Session,
+    issue: Option<(&str, &str)>,
+    pair_name: &str,
+) -> Result<Html<String>> {
     let (mut policy, displays, files, mut status, delivery, entries, default_content, backups, sites, site_id) = app
         .storage
         .call(move |db| {
@@ -190,11 +204,27 @@ async fn render_relay(
         })
         .await?;
     let firmware_latest = app.storage.call(move |db| Box::pin(db.firmware_latest(id))).await?;
+    let attempt = app.storage.call(move |db| Box::pin(db.pairing_attempt(id))).await?;
+    let now = crate::storage::now_ms()?;
+    let pairing_open = attempt.as_ref().is_some_and(PairingAttempt::open);
+    let pairing_note = attempt
+        .as_ref()
+        .filter(|a| pairing_open || a.state == "enrolled" || now - a.updated_ms < RECENT_PAIRING_MS)
+        .map(describe_pairing);
+    let pair_unavailable = pairing_unavailable(app, &status);
     let no_personal = hopaganda_proto::managed::display_profiles(&policy.relay_settings.wifi).is_empty();
     let rollout = crate::storage::firmware_rollout(&policy.relay_settings, &status, &files)?;
+    let mut pair_error = None;
     let (policy_error, display_name_error) = match issue {
         Some((field, _)) if field.starts_with("display-name-") => {
             (None, field.strip_prefix("display-name-").map(str::to_owned))
+        }
+        Some((field, message)) if field.starts_with("pair-") => {
+            pair_error = Some(PolicyError {
+                field: field.to_owned(),
+                message: message.to_owned(),
+            });
+            (None, None)
         }
         Some((field, message)) => (
             Some(PolicyError {
@@ -285,11 +315,154 @@ async fn render_relay(
         hostname_help: HOSTNAME_HELP,
         max_hostname_bytes: hopaganda_proto::settings::MAX_HOSTNAME_BYTES,
         pairings,
+        pairing_note,
+        pairing_open,
+        pair_unavailable,
+        pair_error,
+        pair_name: pair_name.to_owned(),
         display_rows,
         backups,
         status: observations,
     };
     Ok(Html(page.render()?))
+}
+
+/// How long a finished pairing window stays described on the relay page.
+const RECENT_PAIRING_MS: i64 = 60 * 60_000;
+
+/// Why the relay page cannot offer pairing from Politburo now, if it cannot.
+fn pairing_unavailable(app: &Operator, status: &[serde_json::Value]) -> Option<&'static str> {
+    let online = Availability::from_observations(status).is_some_and(|a| a.payload == "online");
+    let supported = status
+        .iter()
+        .find(|row| row["topic"] == "status")
+        .and_then(|row| row["payload"]["features"].as_array())
+        .is_some_and(|features| features.iter().any(|f| f == managed::FEATURE_REMOTE_PAIRING));
+    if !supported {
+        Some(
+            "This relay's firmware cannot pair from Politburo. Type the display's code on the relay's local Displays \
+             page, then approve the display under Pending.",
+        )
+    } else if !online {
+        Some("The relay is offline. Pair on the relay's local Displays page, then approve the display under Pending.")
+    } else if !app.commands.connected() {
+        Some("Politburo is not connected to the MQTT broker. Try again shortly.")
+    } else {
+        None
+    }
+}
+
+fn describe_pairing(attempt: &PairingAttempt) -> String {
+    let display = attempt.display.as_deref().unwrap_or("The display");
+    match attempt.state.as_str() {
+        "sent" => "Code sent. Waiting for the relay to open its pairing window.".into(),
+        "opened" => "The relay's pairing window is open. The display pairs on its own while it shows its code.".into(),
+        "failed" => format!(
+            "Pairing failed {} of 3 times. If the code was mistyped, cancel and enter it again.",
+            attempt.failures
+        ),
+        "enrolled" => format!("{display} paired. Waiting for the relay to submit it for approval."),
+        "approved" if attempt.name.is_empty() => format!("{display} paired and approved."),
+        "approved" => format!("{display} paired and approved as {}.", attempt.name),
+        "closed" => {
+            "The relay closed its pairing window after three failed pairings. Press green on the display for a new \
+             code and try again."
+                .into()
+        }
+        "expired" => "The pairing window expired before a display paired.".into(),
+        "cancelled" => "Pairing cancelled.".into(),
+        _ => match attempt.reason.as_deref() {
+            Some("expired") => "The relay received the code too late. Try again.".into(),
+            Some("no_clock") => "The relay refused: its clock is not set yet.".into(),
+            Some("full") => "The relay refused: it already has its maximum number of displays.".into(),
+            Some("locked") => "The relay refused: its display records are locked. Check its local admin UI.".into(),
+            Some("busy") => "The relay refused: a pairing window is already open on it.".into(),
+            _ => "The relay refused to open a pairing window.".into(),
+        },
+    }
+}
+
+#[derive(Deserialize)]
+struct StartPairing {
+    csrf: String,
+    code: String,
+    name: String,
+}
+
+/// Send a display's code to the relay. The display that enrolls with it is approved under `name` at once.
+async fn start_pairing(
+    State(app): State<Operator>,
+    Path(id): Path<DeviceId>,
+    headers: HeaderMap,
+    Form(form): Form<StartPairing>,
+) -> Result<Response> {
+    let checked = session(&app, &headers)?;
+    auth::verify_csrf(&checked.csrf, &form.csrf)?;
+    let name = form.name.trim().to_owned();
+    let refuse = async |field: &str, message: &str| -> Result<Response> {
+        let page = render_relay_with(&app, id, &checked, Some((field, message)), &name).await?;
+        Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
+    };
+    let Ok(code) = PairingCode::new(form.code.trim()) else {
+        return refuse("pair-code", "Enter the six digits the display shows.").await;
+    };
+    if !hopaganda_proto::settings::valid_hostname(&name) {
+        return refuse("pair-name", HOSTNAME_HELP).await;
+    }
+    let status = app.storage.call(move |db| Box::pin(db.observed_rows(id))).await?;
+    if let Some(reason) = pairing_unavailable(&app, &status) {
+        return refuse("pair-code", reason).await;
+    }
+    let wanted = name.clone();
+    let started = app.storage.call(move |db| Box::pin(db.start_pairing(id, wanted))).await;
+    let (request, issued) = match started {
+        Ok(started) => started,
+        Err(Error::Invalid(message)) => return refuse("pair-code", message).await,
+        Err(error) => return Err(error),
+    };
+    let command = RelayCommand {
+        v: managed::VERSION,
+        relay: id,
+        request,
+        issued_ms: u64::try_from(issued)?,
+        expires_ms: u64::try_from(issued + COMMAND_TTL_MS)?,
+        op: Command::Pair { code },
+    };
+    if app.commands.send(&command).is_err() {
+        app.storage.call(move |db| Box::pin(db.cancel_pairing(id))).await?;
+        return refuse(
+            "pair-code",
+            "Politburo could not send the code to the broker. Try again shortly.",
+        )
+        .await;
+    }
+    Ok(Redirect::to(&format!("/manage/relays/{id}#pairings")).into_response())
+}
+
+/// Close the window opened from Politburo. Without a broker session the relay's window simply times out; a display
+/// that still enrolls in it waits under Pending.
+async fn cancel_pairing(
+    State(app): State<Operator>,
+    Path(id): Path<DeviceId>,
+    headers: HeaderMap,
+    Form(form): Form<Change>,
+) -> Result<Redirect> {
+    verify(&app, &headers, &form.csrf)?;
+    if let Some(request) = app.storage.call(move |db| Box::pin(db.cancel_pairing(id))).await? {
+        let issued = u64::try_from(crate::storage::now_ms()?)?;
+        let command = RelayCommand {
+            v: managed::VERSION,
+            relay: id,
+            request,
+            issued_ms: issued,
+            expires_ms: issued + u64::try_from(COMMAND_TTL_MS)?,
+            op: Command::CancelPair,
+        };
+        if app.commands.send(&command).is_err() {
+            tracing::info!(relay = %id, "pairing cancelled while the broker is unreachable; the relay's window times out");
+        }
+    }
+    Ok(Redirect::to(&format!("/manage/relays/{id}#pairings")))
 }
 
 async fn download_backup(

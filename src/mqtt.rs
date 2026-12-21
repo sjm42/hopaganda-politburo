@@ -3,7 +3,7 @@ use std::{path::PathBuf, time::Duration};
 use anyhow::{Context, Result, ensure};
 use hopaganda_proto::{
     DeviceId, Message, Report, ReportResult, Target, decode,
-    managed::{self, Availability, ConfigReported, DisplayStatus, RelayStatus},
+    managed::{self, Availability, CommandReport, ConfigReported, DisplayStatus, RelayStatus},
 };
 use rumqttc::SubscribeFilter;
 use rumqttc::{AsyncClient, Event, MqttOptions, Outgoing, Packet, Publish, QoS, SubscribeReasonCode};
@@ -11,6 +11,7 @@ use serde::Deserialize;
 use tokio::{sync::mpsc, task::JoinSet, time::Instant};
 
 use crate::{
+    commands::{Commands, Outgoing as Command},
     storage::{Publication, Storage},
     tls,
 };
@@ -22,6 +23,7 @@ pub const REPORT_FILTERS: &[&str] = &[
     "hopaganda/v1/relay/+/status",
     "hopaganda/v1/relay/+/availability",
     "hopaganda/v1/relay/+/display/+/status",
+    "hopaganda/v1/relay/+/command/reported",
 ];
 const REPLY_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -97,7 +99,7 @@ impl Broker {
     }
 }
 
-pub async fn run(storage: Storage, mut options: MqttOptions) -> Result<()> {
+pub async fn run(storage: Storage, mut options: MqttOptions, commands: Commands) -> Result<()> {
     options
         .set_clean_session(true)
         .set_inflight(1)
@@ -107,7 +109,9 @@ pub async fn run(storage: Storage, mut options: MqttOptions) -> Result<()> {
     let mut backoff = Duration::from_secs(1);
     loop {
         let start = Instant::now();
-        if let Err(error) = connected_session(&storage, options.clone()).await {
+        let session = connected_session(&storage, options.clone(), &commands).await;
+        commands.set_connected(false);
+        if let Err(error) = session {
             tracing::warn!(%error, "MQTT session stopped");
         }
         if start.elapsed() >= Duration::from_secs(30) {
@@ -118,7 +122,7 @@ pub async fn run(storage: Storage, mut options: MqttOptions) -> Result<()> {
     }
 }
 
-async fn connected_session(storage: &Storage, options: MqttOptions) -> Result<()> {
+async fn connected_session(storage: &Storage, options: MqttOptions, commands: &Commands) -> Result<()> {
     // Drop the event loop on disconnect. The database supplies retries and supersedes any queued old bytes.
     let (client, mut driver) = AsyncClient::new(options, 16);
     let (send, mut events) = mpsc::channel(16);
@@ -161,6 +165,12 @@ async fn connected_session(storage: &Storage, options: MqttOptions) -> Result<()
                 anyhow::bail!("MQTT acknowledgement timed out");
             }
             _ = idle.tick(), if subscribed && flight.is_none() => {
+                // One-time commands go first: they expire within a minute, retained records can wait.
+                let now = u64::try_from(crate::storage::now_ms()?)?;
+                if let Some(command) = commands.take(now) {
+                    flight = Some(InFlight::command(&client, command)?);
+                    continue;
+                }
                 let sender = client.clone();
                 flight = storage.call(move |db| Box::pin(async move {
                     db.next_publication().await?.map(|publication| InFlight::send(&sender, publication)).transpose()
@@ -174,6 +184,7 @@ async fn connected_session(storage: &Storage, options: MqttOptions) -> Result<()
                     );
                     storage.call(|db| Box::pin(db.rebuild())).await?;
                     subscribed = true;
+                    commands.set_connected(true);
                     tracing::info!("MQTT connected; desired content queued for retained rebuild");
                 }
                 Event::Outgoing(Outgoing::Publish(pkid)) if pkid != 0 => {
@@ -183,9 +194,11 @@ async fn connected_session(storage: &Storage, options: MqttOptions) -> Result<()
                 }
                 Event::Incoming(Packet::PubAck(ack)) => {
                     if let Some(sent) = flight.take_if(|sent| sent.packet == Some(ack.pkid)) {
-                        storage
-                            .call(move |db| Box::pin(db.ack_stream(sent.relay, sent.stream, sent.generation)))
-                            .await?;
+                        if !sent.command {
+                            storage
+                                .call(move |db| Box::pin(db.ack_stream(sent.relay, sent.stream, sent.generation)))
+                                .await?;
+                        }
                         idle.reset_immediately();
                     }
                 }
@@ -203,6 +216,8 @@ struct InFlight {
     relay: String,
     generation: i64,
     stream: String,
+    /// A one-time command: nothing to acknowledge in the database.
+    command: bool,
     packet: Option<u16>,
     deadline: Instant,
 }
@@ -221,6 +236,26 @@ impl InFlight {
             relay: publication.relay,
             generation: publication.generation,
             stream: publication.stream,
+            command: false,
+            packet: None,
+            deadline: Instant::now() + REPLY_TIMEOUT,
+        })
+    }
+
+    fn command(client: &AsyncClient, command: Command) -> crate::error::Result<Self> {
+        client
+            .try_publish(
+                format!("{ROOT}/{}/command", command.relay),
+                QoS::AtLeastOnce,
+                false,
+                command.payload,
+            )
+            .map_err(|_| crate::error::Error::Unavailable)?;
+        Ok(Self {
+            relay: command.relay.to_string(),
+            generation: 0,
+            stream: "command".into(),
+            command: true,
             packet: None,
             deadline: Instant::now() + REPLY_TIMEOUT,
         })
@@ -253,6 +288,16 @@ pub async fn ingest(storage: &Storage, publish: &Publish) -> crate::error::Resul
         return storage
             .call(move |db| Box::pin(db.accept_report(relay, revision, retained)))
             .await;
+    }
+
+    if suffix == "command/reported" {
+        let Ok(report) = managed::decode::<CommandReport>(&publish.payload) else {
+            return Ok(false);
+        };
+        if report.relay != relay {
+            return Ok(false);
+        }
+        return storage.call(move |db| Box::pin(db.command_report(relay, report))).await;
     }
 
     let Some(report) = observation(relay, suffix, &publish.payload) else {

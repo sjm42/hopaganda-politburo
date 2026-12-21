@@ -156,10 +156,20 @@ pub struct PendingPairing {
 }
 
 impl Database {
-    pub async fn pending_pairing(&self, relay: DeviceId, request: PairingRequest) -> Result<Decision> {
-        let relay = relay.to_string();
+    /// A relay submits a newly paired display. One that enrolled in a window the despot opened from Politburo names
+    /// that request and is approved at once, even if it was rejected or retired before: typing its code was the
+    /// approval.
+    pub async fn pending_pairing(&self, id: DeviceId, request: PairingRequest) -> Result<Decision> {
+        let relay = id.to_string();
+        let now = now_ms()?;
         let tx = self.connection.unchecked_transaction().await?;
         let key = request.display.to_string();
+        let claimed = match request.request {
+            Some(number) => super::pairing::claim(&tx, &relay, number, &key, now)
+                .await?
+                .map(|name| (number, name)),
+            None => None,
+        };
         let row = first(
             &tx,
             "SELECT decision FROM pairings WHERE relay_id=?1 AND display_id=?2",
@@ -169,8 +179,18 @@ impl Database {
         if let Some(row) = row {
             let status = row.get::<String>(0)?;
             match status.as_str() {
-                "approved" => return Ok(Decision::Approved),
-                "rejected" => return Ok(Decision::Rejected),
+                "approved" => {
+                    if let Some((number, _)) = claimed {
+                        tx.execute(
+                            "UPDATE pairing_requests SET state='approved', display_id=?2, updated_ms=?3 WHERE id=?1",
+                            params![i64::try_from(number)?, key, now],
+                        )
+                        .await?;
+                        tx.commit().await?;
+                    }
+                    return Ok(Decision::Approved);
+                }
+                "rejected" if claimed.is_none() => return Ok(Decision::Rejected),
                 _ => {}
             }
         } else {
@@ -189,11 +209,17 @@ impl Database {
             "INSERT INTO pairings (relay_id,display_id,model,firmware,build,name,decision) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending')
              ON CONFLICT(relay_id,display_id) DO UPDATE SET model=excluded.model, firmware=excluded.firmware,
                build=excluded.build, name=excluded.name",
-            params![relay, key, request.model, request.firmware, request.build, request.name],
+            params![relay, key.clone(), request.model, request.firmware, request.build, request.name.clone()],
         )
         .await?;
+        let mut decision = Decision::Pending;
+        if let Some((number, name)) = claimed
+            && super::pairing::approve_claimed(&tx, id, &key, number, [&name, &request.name], now).await?
+        {
+            decision = Decision::Approved;
+        }
         tx.commit().await?;
-        Ok(Decision::Pending)
+        Ok(decision)
     }
 
     pub async fn revision_check(&self, relay: DeviceId, held: RevisionCheck) -> Result<RevisionReply> {
@@ -336,7 +362,7 @@ impl Database {
     }
 }
 
-async fn policy(conn: &Connection, id: DeviceId) -> Result<Policy> {
+pub(super) async fn policy(conn: &Connection, id: DeviceId) -> Result<Policy> {
     let row = required(
         conn,
         "SELECT settings, display_defaults FROM managed_relays WHERE relay_id=?1",

@@ -170,7 +170,8 @@ Expect `ok` from device health, HTTP 401 without the management token and succes
 locally using the bench operator certificate. Use an SSH port forward if the browser runs on another host. Sign
 in as `despot` and open the enrollment window. On the relay use `https://<LAN IP>:<device port>` as the device URL.
 Compare the full certificate fingerprint and enrollment code before approval. Politburo provides the broker URL
-and trust certificate during enrollment. Approve a display pairing before expecting it to receive content.
+and trust certificate during enrollment. Approve a display pairing before expecting it to receive content, or pair it from the relay's Politburo page with
+the code the display shows.
 
 ## Stop and restart
 

@@ -148,6 +148,15 @@ pub struct RelayPage {
     pub hostname_help: &'static str,
     pub max_hostname_bytes: usize,
     pub pairings: [PairingGroup; 4],
+    /// The latest pairing window opened from Politburo, described, while it is open or recent.
+    pub pairing_note: Option<String>,
+    /// A window opened from Politburo may still be open, so the page offers Cancel instead of the form.
+    pub pairing_open: bool,
+    /// Why this relay cannot pair from Politburo now.
+    pub pair_unavailable: Option<&'static str>,
+    pub pair_error: Option<PolicyError>,
+    /// The name typed with a refused code, offered again.
+    pub pair_name: String,
     pub display_rows: Vec<DisplayRow>,
     pub relay_content_revision: Option<u64>,
     pub backups: Vec<BackupRow>,
@@ -159,6 +168,14 @@ impl RelayPage {
     pub fn invalid(&self, field: &str) -> &'static str {
         match &self.policy_error {
             Some(error) if error.field == field => r#" aria-invalid="true" aria-errormessage="policy-error""#,
+            _ => "",
+        }
+    }
+
+    /// The attributes marking a pairing field as the one to correct.
+    pub fn pair_invalid(&self, field: &str) -> &'static str {
+        match &self.pair_error {
+            Some(error) if error.field == field => r#" aria-invalid="true" aria-errormessage="pair-error""#,
             _ => "",
         }
     }

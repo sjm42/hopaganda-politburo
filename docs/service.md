@@ -25,7 +25,8 @@ continues to talk to its bound relay.
 | Audit | Actor, action, resource ID, revision and time. Keep credential values and full payloads out of operational logs. |
 
 Enroll relays over HTTPS and approve them in Politburo. Use physical BLE pairing for displays and central approval
-before admitting a display to managed delivery. A relay's default applies to all of its approved signs. Use an
+before admitting a display to managed delivery. The despot can type a display's code in Politburo, which opens the
+relay's pairing window and approves the display that pairs in it ([D12](decisions.md#pairing-from-politburo-d12)). A relay's default applies to all of its approved signs. Use an
 explicit `Blank` for blank content. Select the initial default in Politburo before switching to managed mode.
 A retained deletion only removes the broker copy. Removal or revocation also needs an explicit change to device
 access. Offline signs can continue to show their last pixels.

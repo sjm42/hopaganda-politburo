@@ -587,6 +587,7 @@ async fn pairings_publish_independently_and_fenced_relay_stops() {
         firmware: "1.2.0".into(),
         name: "workshop".into(),
         build: None,
+        request: None,
     };
     for _ in 0..2 {
         let reply: PairingReply =
@@ -1745,6 +1746,7 @@ async fn display_deadline_follows_confirmed_policy_until_adoption_and_retirement
         firmware: "1.0.0".into(),
         build: None,
         name: "workshop".into(),
+        request: None,
     };
     let response: PairingReply =
         value(device_json(&api, "displays/pending", Some(&credentials.device_token), &pending).await).await;
@@ -2134,4 +2136,233 @@ async fn managed_outbox_retains_exact_bytes_after_late_ack_and_rebuild() {
             .unwrap();
     };
     assert_eq!(rebuilt, latest);
+}
+
+#[tokio::test]
+async fn despot_pairs_a_display_by_code_and_its_submission_is_approved_once() {
+    use crate::commands::Commands;
+    use hopaganda_proto::managed::{
+        ApprovedDisplay, Command, CommandReport, CommandState, FEATURE_REMOTE_PAIRING, Mode, PairingCode, RelayCommand,
+    };
+    const THIRD: DeviceId = DeviceId([0x02, 0x11, 0x22, 0x33, 0x44, 0x57]);
+    let temp = tempdir().unwrap();
+    let (store, _) = Storage::open(temp.path(), false).await.unwrap();
+    let broker = broker_access();
+    let api = Api::new(store.clone(), broker.clone()).router();
+    let auth = enrolled(&store, &api, &broker, RELAY_A, 11).await;
+    application_policy(&store, 1).await;
+    let commands = Commands::default();
+    let gui = http::operator_with(store.clone(), Auth::new(PHC.clone()).unwrap(), None, commands.clone()).unwrap();
+    let (cookie, csrf) = session(&gui).await;
+    let headers = [
+        ("cookie", cookie.as_str()),
+        ("content-type", "application/x-www-form-urlencoded"),
+    ];
+    let relay_page = format!("/manage/relays/{RELAY_A}");
+    let page =
+        async || String::from_utf8(body(request(&gui, "GET", &relay_page, &headers[..1], "").await).await).unwrap();
+    let pairing_path = format!("/manage/relays/{RELAY_A}/pairing");
+    let pair = async |code: &str, name: &str| {
+        let form = form_body(&[("csrf", csrf.as_str()), ("code", code), ("name", name)]);
+        request(&gui, "POST", &pairing_path, &headers, form).await
+    };
+    let sent = |commands: &Commands| -> RelayCommand {
+        let command = commands.take(0).unwrap();
+        assert_eq!(command.relay, RELAY_A);
+        managed::decode(&command.payload).unwrap()
+    };
+    let report = |request, state, display| {
+        let report = CommandReport {
+            v: managed::VERSION,
+            relay: RELAY_A,
+            request,
+            observed_ms: None,
+            state,
+            reason: None,
+            failures: 0,
+            display,
+        };
+        message("command/reported", managed::encode(&report).unwrap(), false)
+    };
+    let submit = async |display, request: Option<u64>, name: &str| {
+        let pairing = PairingRequest {
+            display,
+            model: "E1002".into(),
+            firmware: "1.3.0".into(),
+            build: None,
+            name: name.into(),
+            request,
+        };
+        value::<PairingReply>(device_json(&api, "displays/pending", Some(&auth.device_token), &pairing).await)
+            .await
+            .state
+    };
+
+    // The form needs firmware that says it can, a relay online and a broker session.
+    assert!(
+        page()
+            .await
+            .contains("This relay&#39;s firmware cannot pair from Politburo")
+    );
+    let status = RelayStatus {
+        v: managed::VERSION,
+        relay: RELAY_A,
+        observed_ms: None,
+        mode: Mode::Managed,
+        model: "Wio-LR2021".into(),
+        firmware: "1.5.0".into(),
+        build: None,
+        uptime_s: 60,
+        rssi_dbm: None,
+        address: None,
+        content_revision: None,
+        displays: 0,
+        display_firmware: None,
+        relay_firmware: None,
+        heap_free: None,
+        heap_min: None,
+        psram_free: None,
+        features: vec![FEATURE_REMOTE_PAIRING.into()],
+    };
+    assert!(
+        mqtt::ingest(&store, &message("status", managed::encode(&status).unwrap(), true))
+            .await
+            .unwrap()
+    );
+    assert!(page().await.contains("The relay is offline."));
+    assert!(
+        mqtt::ingest(&store, &message("availability", b"online".into(), false))
+            .await
+            .unwrap()
+    );
+    assert!(page().await.contains("Politburo is not connected to the MQTT broker."));
+    assert_eq!(
+        pair("482915", "entrance").await.status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    commands.set_connected(true);
+    assert!(page().await.contains(&format!(r#"action="{pairing_path}""#)));
+
+    for (code, name) in [("48291", "entrance"), ("4829x5", "entrance"), ("482915", "bad name!")] {
+        let refused = pair(code, name).await;
+        assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(
+            String::from_utf8(body(refused).await)
+                .unwrap()
+                .contains(r#"id="pair-error""#)
+        );
+    }
+    assert!(commands.take(0).is_none());
+
+    // The code goes into one command with a minute to live; a second window waits for the first.
+    assert_eq!(pair(" 482915 ", "entrance").await.status(), StatusCode::SEE_OTHER);
+    let command = sent(&commands);
+    assert_eq!(
+        (command.op, command.expires_ms - command.issued_ms),
+        (
+            Command::Pair {
+                code: PairingCode::new("482915").unwrap()
+            },
+            60_000
+        )
+    );
+    let first = command.request;
+    let busy = pair("123456", "other").await;
+    assert_eq!(busy.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(String::from_utf8(body(busy).await).unwrap().contains("already open"));
+    let html = page().await;
+    assert!(html.contains("Waiting for the relay to open its pairing window") && html.contains("Cancel pairing"));
+    assert!(
+        mqtt::ingest(&store, &report(first, CommandState::Opened, None))
+            .await
+            .unwrap()
+    );
+    assert!(page().await.contains("pairing window is open"));
+    let foreign = CommandReport {
+        v: managed::VERSION,
+        relay: RELAY_B,
+        request: first,
+        observed_ms: None,
+        state: CommandState::Expired,
+        reason: None,
+        failures: 0,
+        display: None,
+    };
+    assert!(
+        !store
+            .call(move |db| Box::pin(db.command_report(RELAY_B, foreign)))
+            .await
+            .unwrap()
+    );
+
+    // Only this relay's open request approves, under the despot's name, and only one display.
+    assert_eq!(submit(SECOND, Some(first + 100), "lobby").await, Decision::Pending);
+    assert_eq!(submit(DISPLAY, Some(first), "cafe").await, Decision::Approved);
+    let displays: RelayDisplays = managed::decode(&publication(&store, "displays").await).unwrap();
+    assert_eq!(
+        displays.displays,
+        [ApprovedDisplay {
+            display: DISPLAY,
+            name: "entrance".into()
+        }]
+    );
+    assert!(
+        page()
+            .await
+            .contains(&format!("{DISPLAY} paired and approved as entrance."))
+    );
+    assert_eq!(submit(SECOND, Some(first), "lobby").await, Decision::Pending);
+    assert_eq!(submit(DISPLAY, Some(first), "cafe").await, Decision::Approved);
+    assert!(
+        store
+            .call(|db| Box::pin(db.next_publication()))
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    // Cancelling sends a cancel for the same request, which then approves nothing.
+    assert_eq!(pair("246810", "kiosk").await.status(), StatusCode::SEE_OTHER);
+    let second = sent(&commands).request;
+    let cancel = request(
+        &gui,
+        "POST",
+        &format!("{pairing_path}/cancel"),
+        &headers,
+        form_body(&[("csrf", csrf.as_str())]),
+    )
+    .await;
+    assert_eq!(cancel.status(), StatusCode::SEE_OTHER);
+    let cancel = sent(&commands);
+    assert_eq!((cancel.request, cancel.op), (second, Command::CancelPair));
+    assert!(page().await.contains("Pairing cancelled."));
+    assert_eq!(submit(THIRD, Some(second), "kiosk").await, Decision::Pending);
+
+    // A name already approved falls back to the relay's; an enrolled display is approved after the window, too.
+    assert_eq!(pair("135790", "entrance").await.status(), StatusCode::SEE_OTHER);
+    let third = sent(&commands).request;
+    assert!(
+        mqtt::ingest(&store, &report(third, CommandState::Enrolled, Some(THIRD)))
+            .await
+            .unwrap()
+    );
+    assert!(page().await.contains(&format!("{THIRD} paired. Waiting for the relay")));
+    assert_eq!(submit(THIRD, Some(third), "kiosk").await, Decision::Approved);
+    let displays: RelayDisplays = managed::decode(&publication(&store, "displays").await).unwrap();
+    assert_eq!(displays.displays[1].name, "kiosk");
+
+    // The codes reached the commands only, never the state directory.
+    for entry in std::fs::read_dir(temp.path()).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            let bytes = std::fs::read(&path).unwrap();
+            for code in ["482915", "246810", "135790"] {
+                assert!(
+                    !bytes.windows(6).any(|w| w == code.as_bytes()),
+                    "{code} in {}",
+                    path.display()
+                );
+            }
+        }
+    }
 }
