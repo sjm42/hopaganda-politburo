@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.8.0 (2026-12-21)
 
 - The relay policy's time zone field lists all 488 tz database zones by name, from the shared protocol table that
   the relay's page uses too, served compressed as `/assets/zones.js`. A zone typed or picked by name, such as
