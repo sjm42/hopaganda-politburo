@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.0 (2026-12-21)
+
+- Dependency updates: `embuild` 0.33.8 through the relay crate, which drops `filetime`.
+
 ## 1.4.0 (2026-12-21)
 
 - Pair displays from Politburo. On a relay's page, **Pair a display** takes the six-digit code the display shows
