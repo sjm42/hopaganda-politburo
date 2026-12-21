@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.0 (2026-12-21)
 
 - Name relays by their assigned hostname, as displays by their names: `hostname · relay ID` on Fleet, relay
   management and the relay page.
