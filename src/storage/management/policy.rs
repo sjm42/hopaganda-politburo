@@ -40,7 +40,8 @@ impl Policy {
         if !hopaganda_proto::settings::valid_time_zone(&relay.time_zone) {
             return Err(field_error(
                 "time_zone",
-                "Use a POSIX time zone such as UTC0 or leave it empty for UTC.",
+                "Pick a zone from the list, type its name such as Europe/Helsinki, or enter a POSIX rule such as \
+                 EET-2EEST,M3.5.0/3,M10.5.0/4. Leave it empty for UTC.",
             ));
         }
         // Import uses the same protocol NTP host validator as RelaySettings.

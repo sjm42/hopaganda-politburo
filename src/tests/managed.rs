@@ -510,7 +510,8 @@ async fn policy_form_rejects_invalid_fields_and_publishes_only_valid_records() {
         ("oled_timeout_s", "86401"),
         ("oled_timeout_s", "-1"),
         ("time_zone", "Invalid zone"),
-        ("time_zone", "Europe/Helsinki"),
+        ("time_zone", "Europe/Nowhere"),
+        ("time_zone", "EET"),
         ("time_zone", "EET-2EEST,M13.5.0,M10.5.0"),
         ("hostname", "bad host"),
         ("ntp", "bad host"),
@@ -558,6 +559,14 @@ async fn policy_form_rejects_invalid_fields_and_publishes_only_valid_records() {
     assert!(
         record.display_record(&name).encode_completed().unwrap().len() <= hopaganda_proto::settings::MAX_SETTINGS_BYTES
     );
+    assert!(super::next(&store).await.is_none());
+    // A zone named as the relay's list names it is saved as its POSIX rule, and the page names it back.
+    let response = request(&gui, "POST", &path, &headers, submitted("time_zone", " tallinn ")).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let record: RelayConfig = serde_json::from_slice(&publication(&store, "config").await).unwrap();
+    assert_eq!(record.relay_settings.time_zone, "EET-2EEST,M3.5.0/3,M10.5.0/4");
+    let html = String::from_utf8(body(request(&gui, "GET", &path, &headers[..1], "").await).await).unwrap();
+    assert!(html.contains("Europe/Helsinki, Tallinn, Athens. Pick a city"));
     assert!(super::next(&store).await.is_none());
 
     let enterprise_only = serde_json::json!([{

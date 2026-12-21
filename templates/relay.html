@@ -128,7 +128,14 @@
       <fieldset>
         <legend>Settings</legend>
         <div class="fields">
-          <label>Time zone <input id="policy-time_zone" name="time_zone"{{ self.invalid("time_zone")|safe }} value="{{ settings.time_zone }}"></label>
+          <div>
+            <label>Time zone <input id="policy-time_zone" name="time_zone" list="zones" placeholder="UTC" maxlength="64" spellcheck="false" aria-describedby="time-zone-help"{{ self.invalid("time_zone")|safe }} value="{{ settings.time_zone }}"></label>
+            <datalist id="zones">
+              {% for (label, rule) in crate::pages::ZONES %}<option value="{{ rule }}" label="{{ label }}"></option>
+              {% endfor %}
+            </datalist>
+            <small id="time-zone-help">{% if let Some(name) = self.zone_name() %}{{ name }}. {% endif %}Pick a city, type a zone name such as Europe/Helsinki, or enter a POSIX rule. Blank is UTC.</small>
+          </div>
           <label>Hostname <input id="policy-hostname" name="hostname" data-device-name maxlength="{{ max_hostname_bytes }}" title="{{ hostname_help }}"{{ self.invalid("hostname")|safe }} value="{{ settings.hostname }}"></label>
           <label>NTP server <input id="policy-ntp" name="ntp"{{ self.invalid("ntp")|safe }} value="{{ settings.ntp }}"></label>
           <label>OLED timeout (seconds)

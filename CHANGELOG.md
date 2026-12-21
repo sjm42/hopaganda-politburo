@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The relay policy's time zone field offers the relay's own list of cities, and accepts a listed zone by name, such as
+  `Europe/Helsinki`, `europe/berlin` or `Tallinn`, saving it as its POSIX rule. The hint under the field names the
+  zone the saved rule belongs to. A test keeps the list in step with the relay's web page. Abbreviations such as `EET`
+  are not zones; the error now says what is accepted.
 - The relay policy editor shows saved Wi-Fi passwords instead of blanking them. Admin tokens stay hidden; only their
   hashes are stored. An empty password still keeps the saved one for the same SSID and username, so a page opened
   before the upgrade cannot wipe them, and open networks remain unsupported: a new profile without a password is

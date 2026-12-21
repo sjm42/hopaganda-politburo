@@ -583,7 +583,7 @@ async fn save_policy(app: &Operator, id: DeviceId, form: Settings) -> Result<()>
                         .map(Some)
                         .map_err(|_| field_error(field, "The selected firmware file is outside the package limits."))
                 };
-                relay.time_zone = form.time_zone;
+                relay.time_zone = crate::pages::resolve_zone(&form.time_zone);
                 relay.hostname = form.hostname;
                 relay.ntp = form.ntp;
                 relay.oled_timeout_s = oled_timeout_s;
