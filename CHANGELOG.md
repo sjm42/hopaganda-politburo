@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.8.1 (2026-12-21)
 
 - Display status shows the running firmware and the assigned package side by side as version and build, instead of
   "Matches assigned package" or "Different version". The comparison went by version only, so another build of the
