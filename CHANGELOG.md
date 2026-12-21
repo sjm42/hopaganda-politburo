@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.1 (2026-12-21)
 
 - Fleet and Relay management list relays with an assigned hostname first, in hostname order regardless of case,
   then the others by relay ID. They were in relay ID order.
