@@ -8,6 +8,7 @@ mod files;
 mod http;
 mod mqtt;
 mod operator;
+mod pages;
 mod storage;
 mod tls;
 

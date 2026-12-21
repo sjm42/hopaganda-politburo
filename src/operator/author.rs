@@ -6,7 +6,10 @@ use axum::{
     routing::get,
 };
 
-use super::{session, view};
+use askama::Template;
+
+use super::{chrome, session};
+use crate::pages::{ContentEditPage, ContentPage};
 use crate::{error::Result, http::Operator};
 
 pub(super) fn routes() -> Router<Operator> {
@@ -19,10 +22,11 @@ pub(super) fn routes() -> Router<Operator> {
 async fn index(State(app): State<Operator>, headers: HeaderMap) -> Result<Html<String>> {
     let checked = session(&app, &headers)?;
     let entries = app.storage.call(|db| Box::pin(db.content_entries())).await?;
-    let mut context = view(&checked);
-    context.insert("navigation", "content");
-    context.insert("entries", &entries);
-    Ok(Html(app.templates.render("content.html", &context)?))
+    let page = ContentPage {
+        chrome: chrome(&checked, "content"),
+        entries,
+    };
+    Ok(Html(page.render()?))
 }
 
 async fn new(State(app): State<Operator>, headers: HeaderMap) -> Result<Html<String>> {
@@ -35,9 +39,10 @@ async fn edit(State(app): State<Operator>, headers: HeaderMap, Path(id): Path<i6
 
 fn editor(app: &Operator, headers: &HeaderMap, id: Option<i64>) -> Result<Html<String>> {
     let checked = session(app, headers)?;
-    let mut context = view(&checked);
-    context.insert("navigation", "content-editor");
-    context.insert("id", &id);
-    context.insert("max_pairs", &hopaganda_proto::MAX_PAIRS);
-    Ok(Html(app.templates.render("content-edit.html", &context)?))
+    let page = ContentEditPage {
+        chrome: chrome(&checked, "content-editor"),
+        id,
+        max_pairs: hopaganda_proto::MAX_PAIRS,
+    };
+    Ok(Html(page.render()?))
 }

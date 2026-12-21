@@ -69,7 +69,7 @@ start phase 2. A contract change after gate 0 goes through lane A with updated v
 
 ### 1A · Write path on Linux (lane B, done)
 
-- One Rust 2024 binary for Debian. Tokio, Axum and server-rendered Tera templates packaged with the binary.
+- One Rust 2024 binary for Debian. Tokio, Axum and server-rendered Askama templates compiled into the binary.
   `thiserror` for typed failures, `anyhow` at process boundaries, `tracing` for structured logs and
   `serde`/`serde_json` for JSON. A maintained MQTT 3.1.1 client.
 - Embedded Turso Database 0.8.4 from the first migration: `turso` with `pure-rust-crypto` and default features

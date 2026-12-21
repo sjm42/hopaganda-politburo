@@ -18,14 +18,14 @@ pub struct EnrollmentRow {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ImportPreview {
-    wifi: Vec<String>,
-    displays: Vec<String>,
-    hostname: String,
-    ntp: String,
-    time_zone: String,
-    oled_timeout_s: Option<u32>,
-    admin_token: bool,
-    display_admin_token: bool,
+    pub wifi: Vec<String>,
+    pub displays: Vec<String>,
+    pub hostname: String,
+    pub ntp: String,
+    pub time_zone: String,
+    pub oled_timeout_s: Option<u32>,
+    pub admin_token: bool,
+    pub display_admin_token: bool,
 }
 
 impl From<&Import> for ImportPreview {

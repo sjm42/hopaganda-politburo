@@ -10,11 +10,11 @@ use time::OffsetDateTime;
 
 #[derive(Serialize)]
 pub struct FleetGroup {
-    name: String,
-    rows: Vec<FleetRow>,
-    missing_signs: usize,
-    pending_content: usize,
-    pending_settings: usize,
+    pub name: String,
+    pub rows: Vec<FleetRow>,
+    pub missing_signs: usize,
+    pub pending_content: usize,
+    pub pending_settings: usize,
 }
 
 impl FleetGroup {
@@ -45,48 +45,68 @@ impl FleetGroup {
 }
 
 #[derive(Serialize)]
-struct FleetRow {
-    relay: super::revocation::RelayRow,
-    status: Option<RelayStatus>,
-    availability: Option<Value>,
-    freshness: Option<&'static str>,
-    delivery: Delivery,
-    pending: usize,
-    displays: Vec<DisplayRow>,
-    rollout: [Rollout; 2],
+pub struct FleetRow {
+    pub relay: super::revocation::RelayRow,
+    pub status: Option<RelayStatus>,
+    pub availability: Option<Availability>,
+    pub freshness: Option<&'static str>,
+    pub delivery: Delivery,
+    pub pending: usize,
+    pub displays: Vec<DisplayRow>,
+    pub rollout: [Rollout; 2],
+}
+
+/// The relay's broker availability from its last `availability` observation.
+#[derive(Serialize)]
+pub struct Availability {
+    pub payload: String,
+    /// Retained evidence from before Politburo was listening, so the time is unknown.
+    pub prior: bool,
+    pub observed_ms: Option<i64>,
+}
+
+impl Availability {
+    pub fn from_observations(observations: &[Value]) -> Option<Self> {
+        let row = observations.iter().find(|row| row["topic"] == "availability")?;
+        Some(Self {
+            payload: row["payload"].as_str().unwrap_or_default().to_owned(),
+            prior: row["prior"].as_bool().unwrap_or(false),
+            observed_ms: row["observed_ms"].as_i64(),
+        })
+    }
 }
 
 #[derive(Serialize)]
 pub struct Delivery {
-    streams: Vec<Stream>,
-    wifi: Option<WifiSource>,
-    ssid: Option<String>,
+    pub streams: Vec<Stream>,
+    pub wifi: Option<WifiSource>,
+    pub ssid: Option<String>,
     pub current_content: Option<u64>,
 }
 
 #[derive(Serialize)]
 pub struct DisplayRow {
-    display: DeviceId,
-    name: String,
-    model: String,
-    firmware: String,
-    report: Option<DisplayStatus>,
-    last_check_in: Option<CheckIn>,
-    applied_revision: Option<u64>,
-    adoption: Option<&'static str>,
-    stored_current: Option<&'static str>,
-    applied_current: Option<&'static str>,
-    package_version: Option<String>,
-    deadline_ms: Option<u64>,
-    missing: bool,
-    firmware_match: Option<&'static str>,
+    pub display: DeviceId,
+    pub name: String,
+    pub model: String,
+    pub firmware: String,
+    pub report: Option<DisplayStatus>,
+    pub last_check_in: Option<CheckIn>,
+    pub applied_revision: Option<u64>,
+    pub adoption: Option<&'static str>,
+    pub stored_current: Option<&'static str>,
+    pub applied_current: Option<&'static str>,
+    pub package_version: Option<String>,
+    pub deadline_ms: Option<u64>,
+    pub missing: bool,
+    pub firmware_match: Option<&'static str>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct CheckIn {
-    datetime: String,
-    utc: String,
-    age: String,
+    pub datetime: String,
+    pub utc: String,
+    pub age: String,
 }
 
 pub(super) fn check_in(observed_ms: u64, now_ms: u64) -> Option<CheckIn> {
@@ -115,17 +135,17 @@ pub(super) fn check_in(observed_ms: u64, now_ms: u64) -> Option<CheckIn> {
 
 #[derive(Serialize)]
 pub struct Rollout {
-    label: &'static str,
-    field: &'static str,
-    assigned: Option<FirmwarePackage>,
+    pub label: &'static str,
+    pub field: &'static str,
+    pub assigned: Option<FirmwarePackage>,
     pub file: Option<Firmware>,
-    reported: Option<PackageStatus>,
+    pub reported: Option<PackageStatus>,
     /// The stored file the relay reports, when Politburo has it.
-    reported_file: Option<Firmware>,
+    pub reported_file: Option<Firmware>,
     /// File digests in full, for a tooltip, and shortened for the page.
-    assigned_digest: Option<[String; 2]>,
-    reported_digest: Option<[String; 2]>,
-    matches_assignment: Option<bool>,
+    pub assigned_digest: Option<[String; 2]>,
+    pub reported_digest: Option<[String; 2]>,
+    pub matches_assignment: Option<bool>,
 }
 
 /// A file digest in full and as its first twelve hex digits.
@@ -133,6 +153,20 @@ fn digest_text(digest: &managed::Fingerprint) -> [String; 2] {
     let full = hex::encode(digest.0);
     let short = format!("{}…", &full[..12]);
     [full, short]
+}
+
+impl Rollout {
+    /// The reported package state's wire name, such as `rolled_back`, or empty when nothing was reported.
+    pub fn state(&self) -> String {
+        self.reported
+            .map(|status| crate::pages::wire(status.state))
+            .unwrap_or_default()
+    }
+
+    /// Whether the relay refused or rolled back the assigned file, so the operator should assign another.
+    pub fn needs_another_file(&self) -> bool {
+        matches!(self.state().as_str(), "invalid" | "rolled_back")
+    }
 }
 
 fn rollout(policy: &RelaySettings, status: Option<&RelayStatus>, files: &[Firmware]) -> [Rollout; 2] {
@@ -250,15 +284,15 @@ pub fn approved_display_status(
 }
 
 #[derive(Serialize)]
-struct Stream {
-    label: &'static str,
-    published: Option<i64>,
-    published_ms: Option<i64>,
-    desired: Option<i64>,
-    accepted: Option<u64>,
-    observed_ms: Option<u64>,
-    refused: Option<Refused>,
-    state: &'static str,
+pub struct Stream {
+    pub label: &'static str,
+    pub published: Option<i64>,
+    pub published_ms: Option<i64>,
+    pub desired: Option<i64>,
+    pub accepted: Option<u64>,
+    pub observed_ms: Option<u64>,
+    pub refused: Option<Refused>,
+    pub state: &'static str,
 }
 
 fn reported<T: serde::de::DeserializeOwned>(rows: &[Value], topic: &str) -> Result<Option<T>> {
@@ -299,7 +333,7 @@ impl Database {
                 )?,
                 rollout,
                 delivery,
-                availability: observations.into_iter().find(|row| row["topic"] == "availability"),
+                availability: Availability::from_observations(&observations),
                 relay,
                 status,
                 freshness,

@@ -1,3 +1,4 @@
+use askama::Template;
 use axum::{
     Form, Router,
     extract::{DefaultBodyLimit, Multipart, Path, State},
@@ -12,14 +13,14 @@ use hopaganda_proto::{
     settings::{DisplaySettings, TokenHash},
 };
 use serde::Deserialize;
-use tera::Context;
 
 use crate::{
     auth::{self, Session},
     error::{Error, Result},
     files::{self, Firmware},
     http::Operator,
-    storage::{HOSTNAME_HELP, ImportChoices, MqttIdentity, Policy, field_error},
+    pages::{Chrome, FirmwarePage, FleetPage, ManagePage, ObservationRow, PairingGroup, PolicyError, RelayPage},
+    storage::{Availability, HOSTNAME_HELP, ImportChoices, MqttIdentity, Policy, field_error},
 };
 
 mod author;
@@ -59,10 +60,11 @@ pub fn routes() -> Router<Operator> {
 async fn fleet(State(app): State<Operator>, headers: HeaderMap) -> Result<Html<String>> {
     let checked = session(&app, &headers)?;
     let groups = app.storage.call(|db| Box::pin(db.fleet())).await?;
-    let mut context = view(&checked);
-    context.insert("navigation", "fleet");
-    context.insert("groups", &groups);
-    Ok(Html(app.templates.render("fleet.html", &context)?))
+    let page = FleetPage {
+        chrome: chrome(&checked, "fleet"),
+        groups,
+    };
+    Ok(Html(page.render()?))
 }
 
 async fn index(State(app): State<Operator>, headers: HeaderMap) -> Result<Html<String>> {
@@ -82,16 +84,17 @@ async fn index(State(app): State<Operator>, headers: HeaderMap) -> Result<Html<S
             })
         })
         .await?;
-    let mut context = view(&checked);
-    context.insert("navigation", "relays");
-    context.insert("window_open", &(window > now));
-    context.insert("enrollments", &enrollments);
-    context.insert("relays", &relays);
-    context.insert("files", &files);
     let setup = app.setup.as_ref().ok_or(Error::Unavailable)?;
-    context.insert("fingerprint", &setup.fingerprint);
-    context.insert("enrollment_url", &setup.enrollment_url);
-    Ok(Html(app.templates.render("manage.html", &context)?))
+    let page = ManagePage {
+        chrome: chrome(&checked, "relays"),
+        window_open: window > now,
+        enrollments,
+        relays,
+        files,
+        fingerprint: setup.fingerprint.clone(),
+        enrollment_url: setup.enrollment_url.clone(),
+    };
+    Ok(Html(page.render()?))
 }
 
 #[derive(Deserialize)]
@@ -189,95 +192,104 @@ async fn render_relay(
     let firmware_latest = app.storage.call(move |db| Box::pin(db.firmware_latest(id))).await?;
     let no_personal = hopaganda_proto::managed::display_profiles(&policy.relay_settings.wifi).is_empty();
     let rollout = crate::storage::firmware_rollout(&policy.relay_settings, &status, &files)?;
-    let mut context = view(checked);
-    if let Some((field, message)) = issue {
-        if let Some(display) = field.strip_prefix("display-name-") {
-            context.insert("display_name_error", &display);
-        } else {
-            context.insert(
-                "policy_error",
-                &serde_json::json!({ "field": field, "message": message }),
-            );
+    let (policy_error, display_name_error) = match issue {
+        Some((field, _)) if field.starts_with("display-name-") => {
+            (None, field.strip_prefix("display-name-").map(str::to_owned))
         }
-    }
+        Some((field, message)) => (
+            Some(PolicyError {
+                field: field.to_owned(),
+                message: message.to_owned(),
+            }),
+            None,
+        ),
+        None => (None, None),
+    };
     let newer_names = policy.relay_settings.hostname.contains(['.', '_'])
         || displays
             .iter()
             .any(|pairing| pairing.decision != "rejected" && pairing.name.contains(['.', '_']));
-    context.insert("newer_names", &newer_names);
-    context.insert("hostname_help", HOSTNAME_HELP);
-    context.insert("max_hostname_bytes", &hopaganda_proto::settings::MAX_HOSTNAME_BYTES);
     let settings = &mut policy.relay_settings;
     for profile in &mut settings.wifi {
         profile.password.clear();
     }
     settings.admin_token = None;
     policy.display_defaults.admin_token = None;
-    context.insert("id", &id);
-    context.insert("sites", &sites);
-    context.insert("site_id", &site_id);
-    context.insert(
-        "settings",
-        &serde_json::json!({
-            "time_zone": settings.time_zone,
-            "hostname": settings.hostname,
-            "ntp": settings.ntp,
-            "oled_timeout_s": settings.oled_timeout_s,
-            "heartbeat_s": settings.heartbeat_s,
-            "telemetry_s": settings.telemetry_s,
-            "relay_firmware": settings.relay_firmware,
-            "display_firmware": settings.display_firmware,
-        }),
-    );
-    context.insert("firmware_latest", &firmware_latest);
-    context.insert("wifi", &serde_json::to_string_pretty(&settings.wifi)?);
-    context.insert("defaults", &serde_json::to_string_pretty(&policy.display_defaults)?);
-    context.insert("no_personal", &no_personal);
     let pairings = [
         ("pending", "Pending"),
         ("approved", "Approved"),
         ("rejected", "Rejected"),
         ("retired", "Retired"),
     ]
-    .map(|(decision, label)| {
-        let rows: Vec<_> = displays.iter().filter(|display| display.decision == decision).collect();
-        serde_json::json!({"label": label, "rows": rows})
+    .map(|(decision, label)| PairingGroup {
+        label,
+        rows: displays
+            .iter()
+            .filter(|display| display.decision == decision)
+            .cloned()
+            .collect(),
     });
-    context.insert("pairings", &pairings);
-    context.insert("files", &files);
-    context.insert("content_entries", &entries);
-    context.insert("default_content", &default_content);
-    context.insert("backups", &backups);
-    context.insert("delivery", &delivery);
-    context.insert("relay_content_revision", &delivery.current_content);
-    context.insert("rollout", &rollout);
-    context.insert("rollout_relay", &id);
-    context.insert(
-        "display_rows",
-        &crate::storage::approved_display_status(
-            &displays,
-            &status,
-            delivery.current_content,
-            rollout[1].file.as_ref(),
-            u64::try_from(crate::storage::now_ms()?)?,
-        )?,
-    );
-    context.insert(
-        "availability",
-        &status.iter().find(|row| row["topic"] == "availability"),
-    );
+    let display_rows = crate::storage::approved_display_status(
+        &displays,
+        &status,
+        delivery.current_content,
+        rollout[1].file.as_ref(),
+        u64::try_from(crate::storage::now_ms()?)?,
+    )?;
+    let availability = Availability::from_observations(&status);
     let address = status
         .iter()
         .find(|row| row["topic"] == "status")
         .and_then(|row| row["payload"]["address"].as_str())
         .and_then(|address| address.parse::<std::net::Ipv4Addr>().ok());
-    context.insert("address", &address);
     status.retain(|row| row["topic"] != "availability");
-    for row in &mut status {
-        row["payload_text"] = serde_json::Value::String(serde_json::to_string_pretty(&row["payload"])?);
-    }
-    context.insert("status", &status);
-    Ok(Html(app.templates.render("relay.html", &context)?))
+    let observations = status
+        .iter()
+        .map(|row| {
+            Ok(ObservationRow {
+                topic: row["topic"].as_str().unwrap_or_default().to_owned(),
+                observed_ms: row["observed_ms"].as_i64(),
+                prior: row["prior"].as_bool().unwrap_or(false),
+                applied: row["applied"].as_i64(),
+                payload_text: serde_json::to_string_pretty(&row["payload"])?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let digest = |package: Option<hopaganda_proto::managed::FirmwarePackage>| package.map(|p| hex::encode(p.sha256.0));
+    let page = RelayPage {
+        chrome: chrome(checked, "relay-detail"),
+        id,
+        address,
+        sites,
+        site_id,
+        content_entries: entries,
+        default_content,
+        availability,
+        relay_content_revision: delivery.current_content,
+        delivery,
+        newer_names,
+        no_personal,
+        rollout,
+        rollout_relay: id,
+        wifi: serde_json::to_string_pretty(&policy.relay_settings.wifi)?,
+        defaults: serde_json::to_string_pretty(&policy.display_defaults)?,
+        selected_firmware: [
+            digest(policy.relay_settings.relay_firmware),
+            digest(policy.relay_settings.display_firmware),
+        ],
+        settings: policy.relay_settings,
+        files,
+        firmware_latest,
+        policy_error,
+        display_name_error,
+        hostname_help: HOSTNAME_HELP,
+        max_hostname_bytes: hopaganda_proto::settings::MAX_HOSTNAME_BYTES,
+        pairings,
+        display_rows,
+        backups,
+        status: observations,
+    };
+    Ok(Html(page.render()?))
 }
 
 async fn download_backup(
@@ -574,9 +586,11 @@ async fn upload(State(app): State<Operator>, headers: HeaderMap, mut parts: Mult
         .storage
         .call(move |db| Box::pin(db.store_firmware(bytes.to_vec())))
         .await?;
-    let mut context = view(&checked);
-    context.insert("firmware", &info);
-    Ok(Html(app.templates.render("firmware.html", &context)?))
+    let page = FirmwarePage {
+        chrome: chrome(&checked, "relay-detail"),
+        firmware: info,
+    };
+    Ok(Html(page.render()?))
 }
 
 fn session(app: &Operator, headers: &HeaderMap) -> Result<Session> {
@@ -587,11 +601,12 @@ fn verify(app: &Operator, headers: &HeaderMap, submitted: &str) -> Result<()> {
     auth::verify_csrf(&session(app, headers)?.csrf, submitted)
 }
 
-fn view(session: &Session) -> Context {
-    let mut context = Context::new();
-    context.insert("csrf", &session.csrf);
-    context.insert("navigation", "relay-detail");
-    context
+/// The page frame for a signed-in operator on tab `navigation`.
+fn chrome(session: &Session, navigation: &'static str) -> Chrome {
+    Chrome {
+        csrf: session.csrf.clone(),
+        navigation,
+    }
 }
 
 fn relay_redirect(id: DeviceId) -> Redirect {

@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Hopaganda Politburo{% endblock title %}</title>
-  <link rel="icon" type="image/svg+xml" href="{{ asset(name="favicon.svg") | safe }}">
-  <link rel="stylesheet" href="{{ asset(name="operator.css") | safe }}">
-  <script src="{{ asset(name="live.js") | safe }}" defer></script>
+  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg?v={{ crate::pages::asset_tag() }}">
+  <link rel="stylesheet" href="/assets/operator.css?v={{ crate::pages::asset_tag() }}">
+  <script src="/assets/live.js?v={{ crate::pages::asset_tag() }}" defer></script>
   {% block scripts %}{% endblock scripts %}
 </head>
 <body>
@@ -14,21 +14,21 @@
   <div class="app">
     <header class="masthead">
       <a class="brand" href="/" aria-label="Hopaganda Politburo home">
-        <img src="{{ asset(name="logo.png") | safe }}" alt="Hopaganda" width="1200" height="560">
+        <img src="/assets/logo.png?v={{ crate::pages::asset_tag() }}" alt="Hopaganda" width="1200" height="560">
       </a>
-      {% if navigation %}
+      {% if !chrome.navigation.is_empty() %}
       <form method="post" action="/logout">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="csrf" value="{{ chrome.csrf }}">
         <button type="submit">Sign out</button>
       </form>
       {% endif %}
     </header>
-    {% if navigation %}
+    {% if !chrome.navigation.is_empty() %}
     <nav class="tabs" aria-label="Operator navigation">
-      <a href="/fleet"{% if navigation == "fleet" %} aria-current="page"{% endif %}>Fleet</a>
-      <a href="/sites"{% if navigation == "sites" %} aria-current="page"{% endif %}>Sites</a>
-      <a href="/content"{% if navigation == "content" %} aria-current="page"{% elif navigation == "content-editor" %} aria-current="true"{% endif %}>Content</a>
-      <a href="/manage"{% if navigation == "relays" %} aria-current="page"{% elif navigation == "relay-detail" %} aria-current="true"{% endif %}>Relay management</a>
+      <a href="/fleet"{% if chrome.navigation == "fleet" %} aria-current="page"{% endif %}>Fleet</a>
+      <a href="/sites"{% if chrome.navigation == "sites" %} aria-current="page"{% endif %}>Sites</a>
+      <a href="/content"{% if chrome.navigation == "content" %} aria-current="page"{% elif chrome.navigation == "content-editor" %} aria-current="true"{% endif %}>Content</a>
+      <a href="/manage"{% if chrome.navigation == "relays" %} aria-current="page"{% elif chrome.navigation == "relay-detail" %} aria-current="true"{% endif %}>Relay management</a>
     </nav>
     {% endif %}
     <main id="main">

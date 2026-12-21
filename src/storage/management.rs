@@ -31,10 +31,16 @@ mod reports;
 mod revocation;
 mod sites;
 
+pub use artifacts::FirmwareEntry;
+pub use backups::BackupRow;
+pub use enrollment::EnrollmentRow;
 pub use enrollment::{Collection, ImportChoices, MqttIdentity, digest};
+pub use policy::PendingPairing;
 pub use policy::{HOSTNAME_HELP, Policy, field_error};
-pub use reports::{approved_display_status, firmware_rollout};
+pub use reports::{Availability, Delivery, DisplayRow, FleetGroup, Rollout, approved_display_status, firmware_rollout};
 pub use revocation::Kick;
+pub use revocation::RelayRow;
+pub use sites::Site;
 
 pub(super) use enrollment::Enrollments;
 use policy::{config, publish_config, publish_displays};

@@ -1,5 +1,6 @@
-use std::sync::Arc;
+use std::sync::OnceLock;
 
+use askama::Template;
 use axum::{
     Form, Json, Router,
     extract::{DefaultBodyLimit, Extension, Path, Request, State},
@@ -12,12 +13,12 @@ use hopaganda_proto::json;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tera::{Context, Tera};
 
 use crate::{
     auth::{self, Auth, LOGIN_COOKIE, SESSION_COOKIE, Session},
     content::{self, IfMatch, Submission},
     error::{Error, Result},
+    pages::{Chrome, LoginPage},
     storage::{Object, Storage},
 };
 
@@ -55,39 +56,6 @@ const ASSETS: [Asset; 5] = [
         "favicon.svg",
         "image/svg+xml",
         Bytes::Gzip(include_bytes!(concat!(env!("OUT_DIR"), "/favicon.svg.gz"))),
-    ),
-];
-
-/// Page templates, gzipped by `build.rs`.
-const TEMPLATES: [(&str, &[u8]); 11] = [
-    ("base.html", include_bytes!(concat!(env!("OUT_DIR"), "/base.html.gz"))),
-    ("login.html", include_bytes!(concat!(env!("OUT_DIR"), "/login.html.gz"))),
-    (
-        "manage.html",
-        include_bytes!(concat!(env!("OUT_DIR"), "/manage.html.gz")),
-    ),
-    ("relay.html", include_bytes!(concat!(env!("OUT_DIR"), "/relay.html.gz"))),
-    (
-        "firmware.html",
-        include_bytes!(concat!(env!("OUT_DIR"), "/firmware.html.gz")),
-    ),
-    (
-        "content.html",
-        include_bytes!(concat!(env!("OUT_DIR"), "/content.html.gz")),
-    ),
-    (
-        "content-edit.html",
-        include_bytes!(concat!(env!("OUT_DIR"), "/content-edit.html.gz")),
-    ),
-    ("fleet.html", include_bytes!(concat!(env!("OUT_DIR"), "/fleet.html.gz"))),
-    ("sites.html", include_bytes!(concat!(env!("OUT_DIR"), "/sites.html.gz"))),
-    (
-        "display-status.html",
-        include_bytes!(concat!(env!("OUT_DIR"), "/display-status.html.gz")),
-    ),
-    (
-        "firmware-rollout.html",
-        include_bytes!(concat!(env!("OUT_DIR"), "/firmware-rollout.html.gz")),
     ),
 ];
 
@@ -174,49 +142,28 @@ fn positive_quality(value: &str) -> bool {
 
 /// A short digest of every asset. Templates link `/assets/<name>?v=<tag>`, so a new build changes each URL and the
 /// browser fetches the new files instead of using cached ones.
-fn asset_tag() -> String {
-    let mut digest = Sha256::new();
-    for (name, _, bytes) in ASSETS {
-        let (Bytes::Gzip(bytes) | Bytes::Plain(bytes)) = bytes;
-        digest.update(name.as_bytes());
-        digest.update(bytes);
-    }
-    hex::encode(&digest.finalize()[..5])
+pub(crate) fn asset_tag() -> &'static str {
+    static TAG: OnceLock<String> = OnceLock::new();
+    TAG.get_or_init(|| {
+        let mut digest = Sha256::new();
+        for (name, _, bytes) in ASSETS {
+            let (Bytes::Gzip(bytes) | Bytes::Plain(bytes)) = bytes;
+            digest.update(name.as_bytes());
+            digest.update(bytes);
+        }
+        hex::encode(&digest.finalize()[..5])
+    })
 }
 
 #[derive(Clone)]
 pub(crate) struct Operator {
     pub(crate) storage: Storage,
     pub(crate) auth: Auth,
-    pub(crate) templates: Arc<Tera>,
     pub(crate) setup: Option<crate::operator::Setup>,
 }
 
 pub fn operator(storage: Storage, auth: Auth, setup: Option<crate::operator::Setup>) -> Result<Router> {
-    let mut templates = Tera::default();
-    let tag = asset_tag();
-    templates.register_function("asset", move |args: tera::Kwargs, _: &tera::State| {
-        let name: &str = args.must_get("name")?;
-        if !ASSETS.iter().any(|(known, _, _)| *known == name) {
-            return Err(tera::Error::message(format!("unknown asset {name:?}")));
-        }
-        Ok(format!("/assets/{name}?v={tag}"))
-    });
-    // The templates are compiled in gzipped and unpacked once here.
-    let mut sources = Vec::with_capacity(TEMPLATES.len());
-    for (name, gzip) in TEMPLATES {
-        let text = gunzip(gzip)
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .ok_or(Error::Invalid("a compiled-in page template is damaged"))?;
-        sources.push((name, text));
-    }
-    templates.add_raw_templates(sources)?;
-    let state = Operator {
-        storage,
-        auth,
-        setup,
-        templates: Arc::new(templates),
-    };
+    let state = Operator { storage, auth, setup };
     let api = Router::new()
         .route("/api/v1/session", get(session_info))
         .route("/api/v1/changes", get(changes))
@@ -331,19 +278,23 @@ async fn home(State(app): State<Operator>, headers: HeaderMap) -> Result<Respons
     }
 }
 
-async fn login_page(State(app): State<Operator>, uri: Uri) -> Result<Response> {
+async fn login_page(uri: Uri) -> Result<Response> {
     let csrf = auth::random_token()?;
-    let mut context = Context::new();
-    context.insert("csrf", &csrf);
-    context.insert("next", &query_value(&uri, "next").and_then(local_path));
     let problem = match query_value(&uri, "error") {
         Some("credentials") => Some("Wrong username or password."),
         Some("expired") => Some("The sign-in form expired. Try again."),
         Some("busy") => Some("Too many attempts. Wait half a minute and try again."),
         _ => None,
     };
-    context.insert("problem", &problem);
-    let mut response = Html(app.templates.render("login.html", &context)?).into_response();
+    let page = LoginPage {
+        next: query_value(&uri, "next").and_then(local_path).map(str::to_owned),
+        problem,
+        chrome: Chrome {
+            csrf: csrf.clone(),
+            navigation: "",
+        },
+    };
+    let mut response = Html(page.render()?).into_response();
     set_cookie(&mut response, LOGIN_COOKIE, &csrf, 600)?;
     Ok(response)
 }

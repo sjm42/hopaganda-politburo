@@ -20,8 +20,9 @@ use crate::{
 mod management;
 pub use management::Kick;
 pub use management::{
-    Collection, HOSTNAME_HELP, ImportChoices, MqttIdentity, Policy, approved_display_status, digest, field_error,
-    firmware_rollout,
+    Availability, BackupRow, Collection, Delivery, DisplayRow, EnrollmentRow, FirmwareEntry, FleetGroup, HOSTNAME_HELP,
+    ImportChoices, MqttIdentity, PendingPairing, Policy, RelayRow, Rollout, Site, approved_display_status, digest,
+    field_error, firmware_rollout,
 };
 
 const MIGRATIONS: &[&str] = &[
@@ -123,9 +124,9 @@ pub struct Object {
 
 #[derive(Serialize)]
 pub struct ContentEntry {
-    id: i64,
-    name: String,
-    version: i64,
+    pub id: i64,
+    pub name: String,
+    pub version: i64,
 }
 
 impl Object {

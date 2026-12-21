@@ -3,7 +3,7 @@
 {% block content %}
   <header class="page-heading"><h1>Firmware stored</h1></header>
   <section class="panel" aria-label="Uploaded firmware">
-    <h2>{{ firmware.model }} · {{ firmware.version }}{% if firmware.build %} · build {{ firmware.build }}{% endif %}</h2>
+    <h2>{{ firmware.model }} · {{ firmware.version }}{% if let Some(build) = firmware.build %} · build {{ build }}{% endif %}</h2>
     <p class="hint">{{ firmware.size }} bytes</p>
     <dl class="fingerprint">
       <dt>SHA-256</dt>

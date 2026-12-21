@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Relay {{ id }} · Hopaganda Politburo{% endblock title %}
-{% block scripts %}<script src="{{ asset(name="content.js") | safe }}" defer></script>{% endblock scripts %}
+{% block scripts %}<script src="/assets/content.js?v={{ crate::pages::asset_tag() }}" defer></script>{% endblock scripts %}
 {% block content %}
   <header class="page-heading">
     <div class="row">
       <div data-live id="relay-heading">
         <h1>Relay <span class="device-id">{{ id }}</span></h1>
-        {% if address %}<p class="hint">Local web interface <a href="http://{{ address }}/" target="_blank" rel="noopener noreferrer">{{ address }}</a></p>{% endif %}
+        {% if let Some(address) = address %}<p class="hint">Local web interface <a href="http://{{ address }}/" target="_blank" rel="noopener noreferrer">{{ address }}</a></p>{% endif %}
       </div>
       <nav class="section-links" aria-label="On this page">
         <a href="#site">Site</a>
@@ -24,14 +24,14 @@
   </header>
   <section class="panel" id="site" aria-labelledby="site-title">
     <h2 id="site-title">Site</h2>
-    {% if sites %}
+    {% if !sites.is_empty() %}
     <form class="compact-form" method="post" action="/manage/relays/{{ id }}/site">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="csrf" value="{{ chrome.csrf }}">
       <label>Fleet group
         <select name="site_id">
-          <option value=""{% if not site_id %} selected{% endif %}>No site</option>
+          <option value=""{% if site_id.is_none() %} selected{% endif %}>No site</option>
           {% for site in sites %}
-          <option value="{{ site.id }}"{% if site_id == site.id %} selected{% endif %}>{{ site.name }}</option>
+          <option value="{{ site.id }}"{% if site_id.as_ref() == Some(site.id) %} selected{% endif %}>{{ site.name }}</option>
           {% endfor %}
         </select>
       </label>
@@ -43,15 +43,15 @@
   </section>
   <section class="panel" id="default-content" aria-labelledby="default-title">
     <h2 id="default-title">Default content</h2>
-    {% if content_entries %}
+    {% if !content_entries.is_empty() %}
     <form class="stack" data-content-assignment data-relay="{{ id }}">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="csrf" value="{{ chrome.csrf }}">
       <fieldset class="editor-fields compact-form" disabled>
         <label>Content
           <select name="content_id" required>
-            <option value="" disabled{% if not default_content %} selected{% endif %}>Choose content</option>
+            <option value="" disabled{% if default_content.is_none() %} selected{% endif %}>Choose content</option>
             {% for entry in content_entries %}
-            <option value="{{ entry.id }}"{% if default_content == entry.id %} selected{% endif %}>{{ entry.name }}</option>
+            <option value="{{ entry.id }}"{% if default_content.as_ref() == Some(entry.id) %} selected{% endif %}>{{ entry.name }}</option>
             {% endfor %}
           </select>
         </label>
@@ -67,35 +67,35 @@
   <section class="panel" data-live id="delivery" aria-labelledby="delivery-title">
     <h2 id="delivery-title">Relay delivery</h2>
     <p>Broker availability
-      {% if availability %}
+      {% if let Some(availability) = availability %}
         <strong>{{ availability.payload }}</strong> ·
         {% if availability.prior %}prior evidence, time unknown
-        {% else %}transition observed <time data-utc-ms="{{ availability.observed_ms }}">{{ availability.observed_ms }} UTC ms</time>{% endif %}
+        {% else %}transition observed <time data-utc-ms="{{ availability.observed_ms|assigned_or("") }}">{{ availability.observed_ms|assigned_or("") }} UTC ms</time>{% endif %}
       {% else %}<strong>Unknown</strong>{% endif %}
     </p>
-    <p>Wi-Fi source <strong>{{ delivery.wifi | default(value="Unknown") }}</strong>
-      · SSID <strong>{{ delivery.ssid | default(value="Unknown") }}</strong></p>
+    <p>Wi-Fi source <strong>{% if let Some(wifi) = delivery.wifi %}{{ crate::pages::wire(wifi) }}{% else %}Unknown{% endif %}</strong>
+      · SSID <strong>{{ delivery.ssid|assigned_or("Unknown") }}</strong></p>
     <div class="fields delivery-streams">
       {% for stream in delivery.streams %}
       <section class="delivery-stream" aria-label="{{ stream.label }} delivery">
         <div class="record-heading">
           <h3>{{ stream.label }}</h3>
-          <span class="badge kind{% if stream.state == 'delivered' %} on{% elif stream.state == 'pending' %} warn{% endif %}">{{ stream.state }}</span>
+          <span class="badge kind{% if stream.state == "delivered" %} on{% elif stream.state == "pending" %} warn{% endif %}">{{ stream.state }}</span>
         </div>
         <dl>
           <dt>Last published</dt>
-          <dd>{{ stream.published | default(value="Unknown") }}
-            {% if stream.published_ms %}<small>Broker acknowledged <time data-utc-ms="{{ stream.published_ms }}">{{ stream.published_ms }} UTC ms</time></small>{% endif %}
+          <dd>{{ stream.published|assigned_or("Unknown") }}
+            {% if let Some(published_ms) = stream.published_ms %}<small>Broker acknowledged <time data-utc-ms="{{ published_ms }}">{{ published_ms }} UTC ms</time></small>{% endif %}
           </dd>
-          {% if stream.desired %}<dt>Awaiting publication</dt><dd>{{ stream.desired }}</dd>{% endif %}
+          {% if let Some(desired) = stream.desired %}<dt>Awaiting publication</dt><dd>{{ desired }}</dd>{% endif %}
           <dt>Last accepted</dt>
-          <dd>{{ stream.accepted | default(value="Unknown") }}
-            <small>{% if stream.observed_ms %}Reported <time data-utc-ms="{{ stream.observed_ms }}">{{ stream.observed_ms }} UTC ms</time>
+          <dd>{{ stream.accepted|assigned_or("Unknown") }}
+            <small>{% if let Some(observed_ms) = stream.observed_ms %}Reported <time data-utc-ms="{{ observed_ms }}">{{ observed_ms }} UTC ms</time>
               {% else %}Observation time unknown{% endif %}</small>
           </dd>
-          {% if stream.refused %}
+          {% if let Some(refused) = stream.refused %}
           <dt>Last refusal</dt>
-          <dd>{{ stream.refused.revision }} · <code>{{ stream.refused.reason }}</code></dd>
+          <dd>{{ refused.revision }} · <code>{{ crate::pages::wire(refused.reason) }}</code></dd>
           {% elif stream.label == "Content" %}
           <dt>Refusal reason</dt><dd>Unavailable in content reports</dd>
           {% endif %}
@@ -104,7 +104,7 @@
       {% endfor %}
     </div>
   </section>
-  <p class="notice" data-hostname-warning{% if not newer_names %} hidden{% endif %}>
+  <p class="notice" data-hostname-warning{% if !newer_names %} hidden{% endif %}>
     A hostname or display name uses a dot or underscore. Older relay or display firmware will refuse this.
   </p>
   {% if no_personal %}
@@ -119,26 +119,26 @@
   <section class="panel" id="policy" aria-labelledby="policy-title">
     <h2 id="policy-title">Relay policy</h2>
     <form class="stack" data-policy-form method="post" action="/manage/relays/{{ id }}">
-      <div class="notice" role="alert" id="policy-error"{% if not policy_error %} hidden{% endif %}>
+      <div class="notice" role="alert" id="policy-error"{% if policy_error.is_none() %} hidden{% endif %}>
         <strong>Policy was not saved.</strong>
-        <span data-policy-error>{% if policy_error %}{{ policy_error.message }}{% endif %}</span>
-        <a data-policy-field-link{% if policy_error %} href="#policy-{{ policy_error.field }}"{% else %} hidden{% endif %}>Go to the field</a>
+        <span data-policy-error>{% if let Some(error) = policy_error %}{{ error.message }}{% endif %}</span>
+        <a data-policy-field-link{% if let Some(error) = policy_error %} href="#policy-{{ error.field }}"{% else %} hidden{% endif %}>Go to the field</a>
       </div>
-      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="csrf" value="{{ chrome.csrf }}">
       <fieldset>
         <legend>Settings</legend>
         <div class="fields">
-          <label>Time zone <input id="policy-time_zone" name="time_zone"{% if policy_error and policy_error.field == "time_zone" %} aria-invalid="true" aria-errormessage="policy-error"{% endif %} value="{{ settings.time_zone }}"></label>
-          <label>Hostname <input id="policy-hostname" name="hostname" data-device-name maxlength="{{ max_hostname_bytes }}" title="{{ hostname_help }}"{% if policy_error and policy_error.field == "hostname" %} aria-invalid="true" aria-errormessage="policy-error"{% endif %} value="{{ settings.hostname }}"></label>
-          <label>NTP server <input id="policy-ntp" name="ntp"{% if policy_error and policy_error.field == "ntp" %} aria-invalid="true" aria-errormessage="policy-error"{% endif %} value="{{ settings.ntp }}"></label>
+          <label>Time zone <input id="policy-time_zone" name="time_zone"{{ self.invalid("time_zone")|safe }} value="{{ settings.time_zone }}"></label>
+          <label>Hostname <input id="policy-hostname" name="hostname" data-device-name maxlength="{{ max_hostname_bytes }}" title="{{ hostname_help }}"{{ self.invalid("hostname")|safe }} value="{{ settings.hostname }}"></label>
+          <label>NTP server <input id="policy-ntp" name="ntp"{{ self.invalid("ntp")|safe }} value="{{ settings.ntp }}"></label>
           <label>OLED timeout (seconds)
-            <input type="number" id="policy-oled_timeout_s" name="oled_timeout_s"{% if policy_error and policy_error.field == "oled_timeout_s" %} aria-invalid="true" aria-errormessage="policy-error"{% endif %} min="0" max="86400" value="{{ settings.oled_timeout_s }}" required>
+            <input type="number" id="policy-oled_timeout_s" name="oled_timeout_s"{{ self.invalid("oled_timeout_s")|safe }} min="0" max="86400" value="{{ settings.oled_timeout_s }}" required>
           </label>
           <label>Heartbeat (seconds)
-            <input type="number" id="policy-heartbeat_s" name="heartbeat_s"{% if policy_error and policy_error.field == "heartbeat_s" %} aria-invalid="true" aria-errormessage="policy-error"{% endif %} min="10" max="3600" value="{{ settings.heartbeat_s }}" required>
+            <input type="number" id="policy-heartbeat_s" name="heartbeat_s"{{ self.invalid("heartbeat_s")|safe }} min="10" max="3600" value="{{ settings.heartbeat_s }}" required>
           </label>
           <label>Telemetry (seconds)
-            <input type="number" id="policy-telemetry_s" name="telemetry_s"{% if policy_error and policy_error.field == "telemetry_s" %} aria-invalid="true" aria-errormessage="policy-error"{% endif %} min="60" max="86400" value="{{ settings.telemetry_s }}" required>
+            <input type="number" id="policy-telemetry_s" name="telemetry_s"{{ self.invalid("telemetry_s")|safe }} min="60" max="86400" value="{{ settings.telemetry_s }}" required>
           </label>
         </div>
       </fieldset>
@@ -147,12 +147,12 @@
         <div class="fields wide-fields">
           <div>
             <label>Wi-Fi profiles (JSON)
-              <textarea id="policy-wifi" name="wifi"{% if policy_error and policy_error.field == "wifi" %} aria-invalid="true" aria-errormessage="policy-error"{% endif %} rows="8" spellcheck="false" aria-describedby="wifi-help">{{ wifi }}</textarea>
+              <textarea id="policy-wifi" name="wifi"{{ self.invalid("wifi")|safe }} rows="8" spellcheck="false" aria-describedby="wifi-help">{{ wifi }}</textarea>
             </label>
             <small id="wifi-help">Leave a password empty to keep it for the same SSID and username.</small>
           </div>
           <label>Display defaults (JSON)
-            <textarea id="policy-display_defaults" name="display_defaults"{% if policy_error and policy_error.field == "display_defaults" %} aria-invalid="true" aria-errormessage="policy-error"{% endif %} rows="8" spellcheck="false">{{ defaults }}</textarea>
+            <textarea id="policy-display_defaults" name="display_defaults"{{ self.invalid("display_defaults")|safe }} rows="8" spellcheck="false">{{ defaults }}</textarea>
           </label>
         </div>
       </fieldset>
@@ -161,13 +161,13 @@
         <div class="fields wide-fields">
           <div class="stack">
             <label>Replace relay admin token
-              <input type="password" id="policy-admin_token" name="admin_token"{% if policy_error and policy_error.field == "admin_token" %} aria-invalid="true" aria-errormessage="policy-error"{% endif %} autocomplete="new-password">
+              <input type="password" id="policy-admin_token" name="admin_token"{{ self.invalid("admin_token")|safe }} autocomplete="new-password">
             </label>
             <label class="check"><input type="checkbox" name="clear_admin" value="1"> Clear relay admin token</label>
           </div>
           <div class="stack">
             <label>Replace display admin token
-              <input type="password" id="policy-display_admin_token" name="display_admin_token"{% if policy_error and policy_error.field == "display_admin_token" %} aria-invalid="true" aria-errormessage="policy-error"{% endif %} autocomplete="new-password">
+              <input type="password" id="policy-display_admin_token" name="display_admin_token"{{ self.invalid("display_admin_token")|safe }} autocomplete="new-password">
             </label>
             <label class="check"><input type="checkbox" name="clear_display_admin" value="1"> Clear display admin token</label>
           </div>
@@ -177,22 +177,22 @@
         <legend>Firmware assignment</legend>
         <div class="fields wide-fields">
           <label>Relay image
-            <select id="policy-relay_firmware" name="relay_firmware"{% if policy_error and policy_error.field == "relay_firmware" %} aria-invalid="true" aria-errormessage="policy-error"{% endif %}><option value="">Keep running image</option>
+            <select id="policy-relay_firmware" name="relay_firmware"{{ self.invalid("relay_firmware")|safe }}><option value="">Keep running image</option>
               <option value="latest"{% if firmware_latest[0] %} selected{% endif %}>Latest: highest version, newest upload</option>
               {% for file in files %}{% if file.kind == "relay" %}
               <option value="{{ file.digest }}"
-                {% if not firmware_latest[0] and settings.relay_firmware and settings.relay_firmware.sha256 == file.digest %}selected{% endif %}>
-                {{ file.version }}{% if file.build %} · build {{ file.build }}{% endif %} · {{ file.digest }}</option>
+                {% if self.selected(0, file.digest) %}selected{% endif %}>
+                {{ file.version }}{% if let Some(build) = file.build %} · build {{ build }}{% endif %} · {{ file.digest }}</option>
               {% endif %}{% endfor %}
             </select>
           </label>
           <label>Display package
-            <select id="policy-display_firmware" name="display_firmware"{% if policy_error and policy_error.field == "display_firmware" %} aria-invalid="true" aria-errormessage="policy-error"{% endif %}><option value="">Offer no package</option>
+            <select id="policy-display_firmware" name="display_firmware"{{ self.invalid("display_firmware")|safe }}><option value="">Offer no package</option>
               <option value="latest"{% if firmware_latest[1] %} selected{% endif %}>Latest: highest version, newest upload</option>
               {% for file in files %}{% if file.kind == "display" %}
               <option value="{{ file.digest }}"
-                {% if not firmware_latest[1] and settings.display_firmware and settings.display_firmware.sha256 == file.digest %}selected{% endif %}>
-                {{ file.model }} · {{ file.version }}{% if file.build %} · build {{ file.build }}{% endif %} · {{ file.digest }}</option>
+                {% if self.selected(1, file.digest) %}selected{% endif %}>
+                {{ file.model }} · {{ file.version }}{% if let Some(build) = file.build %} · build {{ build }}{% endif %} · {{ file.digest }}</option>
               {% endif %}{% endfor %}
             </select>
           </label>
@@ -206,23 +206,23 @@
     <h2 id="pairings-title">Display pairings</h2>
     {% for group in pairings %}
     <h3>{{ group.label }}</h3>
-    {% if group.rows %}
+    {% if !group.rows.is_empty() %}
     <ul class="records">
       {% for display in group.rows %}
       <li>
         <div class="record-heading">
           <h3 class="device-id">{{ display.display }}</h3>
-          <span class="badge kind{% if display.decision == 'approved' %} on{% elif display.decision == 'rejected' %} danger{% else %} warn{% endif %}">{{ display.decision }}</span>
+          <span class="badge kind{% if display.decision == "approved" %} on{% elif display.decision == "rejected" %} danger{% else %} warn{% endif %}">{{ display.decision }}</span>
         </div>
         <p class="hint">{{ display.model }} · {{ display.firmware }}</p>
         {% if display.decision != "retired" %}
         <form class="compact-form" method="post" action="/manage/relays/{{ id }}/displays/{{ display.display }}">
-          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="csrf" value="{{ chrome.csrf }}">
           <label>Name
             <input name="name" maxlength="{{ max_hostname_bytes }}" title="{{ hostname_help }}"
               {% if display.decision != "rejected" %}data-device-name{% endif %} value="{{ display.name }}"
-              {% if display_name_error == display.display %}aria-invalid="true" aria-describedby="display-name-error-{{ display.display }}"{% endif %}>
-            {% if display_name_error == display.display %}
+              {% if self.name_error(display.display) %}aria-invalid="true" aria-describedby="display-name-error-{{ display.display }}"{% endif %}>
+            {% if self.name_error(display.display) %}
             <small id="display-name-error-{{ display.display }}" role="alert">{{ hostname_help }}</small>
             {% endif %}
           </label>
@@ -234,7 +234,7 @@
         {% endif %}
         {% if display.decision == "approved" %}
         <form method="post" action="/manage/relays/{{ id }}/displays/{{ display.display }}/retire">
-          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="csrf" value="{{ chrome.csrf }}">
           <button type="submit">Retire after BLE Remove</button>
         </form>
         {% endif %}
@@ -254,17 +254,17 @@
 
   <section class="panel" data-live id="backups" aria-labelledby="backups-title">
     <h2 id="backups-title">Relay backups</h2>
-    {% if backups %}
+    {% if !backups.is_empty() %}
       <p class="hint">Restore an archive through the relay's local admin UI.</p>
       <ul class="records">
         {% for backup in backups %}
         <li class="row">
           <div>
             <time data-utc-ms="{{ backup.stored_ms }}">{{ backup.stored_ms }} UTC ms</time>
-            <small>{{ backup.size }} bytes · Firmware {{ backup.firmware | default(value="Unknown") }}</small>
+            <small>{{ backup.size }} bytes · Firmware {{ backup.firmware|assigned_or("Unknown") }}</small>
           </div>
           <form method="post" action="/manage/relays/{{ id }}/backups/{{ backup.id }}/download">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="csrf" value="{{ chrome.csrf }}">
             <button type="submit">Download archive</button>
           </form>
         </li>
@@ -277,7 +277,7 @@
 
   <section class="panel" data-live id="observations" aria-labelledby="observations-title">
     <h2 id="observations-title">Observations</h2>
-    {% if status %}
+    {% if !status.is_empty() %}
     <ul class="records">
       {% for row in status %}
       <li>
@@ -285,8 +285,8 @@
           <h3><code>{{ row.topic }}</code></h3>
           {% if row.prior %}<span class="badge">Retained evidence</span>{% endif %}
         </div>
-        <p class="hint">{% if row.observed_ms %}{{ row.observed_ms }} UTC milliseconds{% else %}Time unknown{% endif %}
-          {% if row.applied %}· Last applied {{ row.applied }}{% endif %}</p>
+        <p class="hint">{% if let Some(observed_ms) = row.observed_ms %}{{ observed_ms }} UTC milliseconds{% else %}Time unknown{% endif %}
+          {% if let Some(applied) = row.applied %}· Last applied {{ applied }}{% endif %}</p>
         <pre tabindex="0" aria-label="Reported payload">{{ row.payload_text }}</pre>
       </li>
       {% endfor %}
@@ -300,7 +300,7 @@
     <section class="panel" aria-labelledby="recover-title">
       <h2 id="recover-title">Recover publication</h2>
       <form class="stack" method="post" action="/manage/relays/{{ id }}/unfence">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="csrf" value="{{ chrome.csrf }}">
         <label>Confirm relay ID <input name="confirm" required></label>
         <div class="actions"><button type="submit">Clear fence</button></div>
       </form>
@@ -308,7 +308,7 @@
     <section class="panel danger-panel" aria-labelledby="revoke-title">
       <h2 id="revoke-title">Revoke access</h2>
       <form class="stack" method="post" action="/manage/relays/{{ id }}/revoke">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="csrf" value="{{ chrome.csrf }}">
         <label>Confirm relay ID <input name="confirm" required></label>
         <label>Reason <input name="reason" maxlength="256" required></label>
         <div class="actions"><button type="submit" class="danger-button">Revoke relay</button></div>

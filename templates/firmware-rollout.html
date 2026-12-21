@@ -4,26 +4,27 @@
     <h3>{{ item.label }}</h3>
     <dl class="display-readings">
       <dt>Assigned</dt>
-      <dd>{% if item.assigned %}
-        {% if item.file %}{{ item.file.model }} · {{ item.file.version }}{% if item.file.build %} · build {{ item.file.build }}{% endif %}
+      <dd>{% if let Some(digest) = item.assigned_digest %}
+        {% if let Some(file) = item.file %}{{ file.model }} · {{ file.version }}{% if let Some(build) = file.build %} · build {{ build }}{% endif %}
         {% else %}Unknown file{% endif %}
-        <small>File <code title="{{ item.assigned_digest[0] }}">{{ item.assigned_digest[1] }}</code></small>
+        <small>File <code title="{{ digest[0] }}">{{ digest[1] }}</code></small>
         {% else %}None{% endif %}
       </dd>
       <dt>Reported</dt>
-      <dd>{% if item.reported %}
-        {% if item.reported.state == "rolled_back" %}<span class="badge danger">Rolled back</span>
-        {% elif item.reported.state == "invalid" %}<span class="badge danger">Invalid</span>
-        {% else %}<span class="badge kind">{{ item.reported.state }}</span>{% endif %}
-        <small>{% if item.reported_file %}{{ item.reported_file.version }}{% if item.reported_file.build %} · build {{ item.reported_file.build }}{% endif %} · {% endif %}File
-          <code title="{{ item.reported_digest[0] }}">{{ item.reported_digest[1] }}</code></small>
-        {% if item.assigned %}
-          <small>{% if item.matches_assignment %}Matches current assignment{% else %}Different file from current assignment{% endif %}</small>
+      <dd>{% if let Some(digest) = item.reported_digest %}
+        {% let state = item.state() %}
+        {% if state == "rolled_back" %}<span class="badge danger">Rolled back</span>
+        {% elif state == "invalid" %}<span class="badge danger">Invalid</span>
+        {% else %}<span class="badge kind">{{ state }}</span>{% endif %}
+        <small>{% if let Some(file) = item.reported_file %}{{ file.version }}{% if let Some(build) = file.build %} · build {{ build }}{% endif %} · {% endif %}File
+          <code title="{{ digest[0] }}">{{ digest[1] }}</code></small>
+        {% if item.assigned.is_some() %}
+          <small>{% if item.matches_assignment == Some(true) %}Matches current assignment{% else %}Different file from current assignment{% endif %}</small>
         {% endif %}
         {% else %}Unknown{% endif %}
       </dd>
     </dl>
-    {% if item.reported and (item.reported.state == "invalid" or item.reported.state == "rolled_back") %}
+    {% if item.needs_another_file() %}
       <p><a href="/manage/relays/{{ rollout_relay }}#policy-{{ item.field }}">Assign another file</a></p>
     {% endif %}
   </section>

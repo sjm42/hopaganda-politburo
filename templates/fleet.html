@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Fleet · Hopaganda Politburo{% endblock title %}
-{% block scripts %}<script src="{{ asset(name="content.js") | safe }}" defer></script>{% endblock scripts %}
+{% block scripts %}<script src="/assets/content.js?v={{ crate::pages::asset_tag() }}" defer></script>{% endblock scripts %}
 {% block content %}
   <header class="page-heading row">
     <h1>Fleet</h1>
@@ -11,7 +11,7 @@
   <section class="panel" aria-labelledby="fleet-group-{{ loop.index }}">
     <h2 id="fleet-group-{{ loop.index }}">{{ group.name }}</h2>
     <p>Missing signs <strong>{{ group.missing_signs }}</strong> · Pending content <strong>{{ group.pending_content }}</strong> · Pending settings <strong>{{ group.pending_settings }}</strong></p>
-    {% if group.rows %}
+    {% if !group.rows.is_empty() %}
     <div class="table-scroll" tabindex="0" role="region" aria-label="{{ group.name }} relays">
     <table class="status-table">
       <thead><tr>
@@ -24,59 +24,59 @@
         <tr>
           <th scope="row">
             <a class="device-id" href="/manage/relays/{{ row.relay.relay }}">{{ row.relay.relay }}</a>
-            {% if row.status and row.status.address %}<small><a href="http://{{ row.status.address }}/" target="_blank" rel="noopener noreferrer">{{ row.status.address }}</a></small>{% endif %}
-            {% if row.relay.revoked %}<small>Revoked</small>
+            {% if let Some(address) = row.relay.address %}<small><a href="http://{{ address }}/" target="_blank" rel="noopener noreferrer">{{ address }}</a></small>{% endif %}
+            {% if row.relay.revoked.is_some() %}<small>Revoked</small>
             {% elif row.relay.fenced %}<small>Publishing fenced</small>{% endif %}
           </th>
-          <td>{% if row.status %}{{ row.status.mode }}{% else %}Unknown{% endif %}</td>
+          <td>{% if let Some(status) = row.status %}{{ crate::pages::wire(status.mode) }}{% else %}Unknown{% endif %}</td>
           <td>
-            {% if row.availability %}
-              <strong>{{ row.availability.payload }}</strong>
-              {% if row.availability.prior %}<small>Prior evidence · time unknown</small>
+            {% if let Some(availability) = row.availability %}
+              <strong>{{ availability.payload }}</strong>
+              {% if availability.prior %}<small>Prior evidence · time unknown</small>
               {% else %}
-              <small>Since <time data-utc-ms="{{ row.availability.observed_ms }}">{{ row.availability.observed_ms }} UTC ms</time></small>
+              <small>Since <time data-utc-ms="{{ availability.observed_ms|assigned_or("") }}">{{ availability.observed_ms|assigned_or("") }} UTC ms</time></small>
               {% endif %}
             {% else %}Unknown{% endif %}
           </td>
           <td>
-            {% if row.status and row.status.observed_ms is defined %}
-              <time data-utc-ms="{{ row.status.observed_ms }}">{{ row.status.observed_ms }} UTC ms</time>
+            {% if let Some(Some(observed_ms)) = row.status.as_ref().map(crate::pages::observed_ms) %}
+              <time data-utc-ms="{{ observed_ms }}">{{ observed_ms }} UTC ms</time>
             {% else %}Unknown{% endif %}
-            {% if row.freshness == "Missing" %}<small class="badge danger">Missing</small>{% endif %}
+            {% if row.freshness == Some("Missing") %}<small class="badge danger">Missing</small>{% endif %}
           </td>
           <td>
-            {% if row.status %}
-              {{ row.status.firmware }}<small>Build {{ row.status.build | default(value="Unknown") }}</small>
+            {% if let Some(status) = row.status %}
+              {{ status.firmware }}<small>Build {{ status.build|assigned_or("Unknown") }}</small>
             {% else %}
-              {{ row.relay.firmware }}<small>Build {{ row.relay.build | default(value="Unknown") }} at enrollment</small>
+              {{ row.relay.firmware }}<small>Build {{ row.relay.build|assigned_or("Unknown") }} at enrollment</small>
             {% endif %}
           </td>
           <td>
             {% for stream in row.delivery.streams %}
-              <div class="nowrap">{{ stream.label }} <span class="badge kind{% if stream.state == 'delivered' %} on{% elif stream.state == 'pending' %} warn{% endif %}">{{ stream.state }}</span>
-                {% if stream.desired and stream.state == 'delivered' %}<small>New revision awaiting publication</small>{% endif %}
+              <div class="nowrap">{{ stream.label }} <span class="badge kind{% if stream.state == "delivered" %} on{% elif stream.state == "pending" %} warn{% endif %}">{{ stream.state }}</span>
+                {% if stream.desired.is_some() && stream.state == "delivered" %}<small>New revision awaiting publication</small>{% endif %}
               </div>
             {% endfor %}
           </td>
           <td>
-            <span class="nowrap">{% if row.status %}{{ row.status.displays }} reported{% else %}Unknown{% endif %}</span>
+            <span class="nowrap">{% if let Some(status) = row.status %}{{ status.displays }} reported{% else %}Unknown{% endif %}</span>
             <small>{{ row.pending }} pending</small>
-            <small>{{ row.displays | length }} approved</small>
+            <small>{{ row.displays.len() }} approved</small>
           </td>
         </tr>
         <tr class="fleet-details">
           <td colspan="7">
             <details class="fleet-section" id="fleet-{{ row.relay.relay }}-rollout">
               <summary>Firmware rollout</summary>
-              {% set rollout = row.rollout %}
-              {% set rollout_relay = row.relay.relay %}
+              {% let rollout = row.rollout %}
+              {% let rollout_relay = row.relay.relay %}
               {% include "firmware-rollout.html" %}
             </details>
-            {% if row.displays %}
+            {% if !row.displays.is_empty() %}
             <details class="fleet-section" id="fleet-{{ row.relay.relay }}-displays">
-              <summary>Display status · {{ row.displays | length }} approved</summary>
-              {% set display_rows = row.displays %}
-              {% set relay_content_revision = row.delivery.current_content %}
+              <summary>Display status · {{ row.displays.len() }} approved</summary>
+              {% let display_rows = row.displays %}
+              {% let relay_content_revision = row.delivery.current_content %}
               {% include "display-status.html" %}
             </details>
             {% endif %}

@@ -146,7 +146,7 @@ fn policy_record_error(error: Error) -> Error {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct PendingPairing {
     pub display: DeviceId,
     pub model: String,

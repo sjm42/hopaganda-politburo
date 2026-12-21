@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! Gzip the operator UI's text assets and page templates once at build time, as the relay and display firmware do.
-//! The logo is a PNG and already compressed.
+//! Gzip the operator UI's text assets once at build time, as the relay and display firmware do. The logo is a PNG and
+//! already compressed. Page templates are compiled by Askama.
 
 use std::{env, fs, io::Write, path::Path};
 
@@ -13,17 +13,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("templates/live.js", "live.js.gz"),
         ("templates/operator.css", "operator.css.gz"),
         ("images/favicon.svg", "favicon.svg.gz"),
-        ("templates/base.html", "base.html.gz"),
-        ("templates/login.html", "login.html.gz"),
-        ("templates/manage.html", "manage.html.gz"),
-        ("templates/relay.html", "relay.html.gz"),
-        ("templates/firmware.html", "firmware.html.gz"),
-        ("templates/content.html", "content.html.gz"),
-        ("templates/content-edit.html", "content-edit.html.gz"),
-        ("templates/fleet.html", "fleet.html.gz"),
-        ("templates/sites.html", "sites.html.gz"),
-        ("templates/display-status.html", "display-status.html.gz"),
-        ("templates/firmware-rollout.html", "firmware-rollout.html.gz"),
     ] {
         println!("cargo:rerun-if-changed={source}");
         let mut gzip = GzEncoder::new(Vec::new(), Compression::best());

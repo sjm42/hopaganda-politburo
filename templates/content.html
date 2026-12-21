@@ -6,7 +6,7 @@
     <a class="button primary" href="/content/new">Create content</a>
   </header>
   <section class="panel" data-live id="content-list" aria-label="Saved content">
-    {% if entries %}
+    {% if !entries.is_empty() %}
     <ul class="records">
       {% for entry in entries %}
       <li class="row">

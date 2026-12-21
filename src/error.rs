@@ -67,7 +67,7 @@ pub enum Error {
     #[error("random generation failed")]
     Random(getrandom::Error),
     #[error("page rendering failed")]
-    Template(#[from] tera::Error),
+    Template(#[from] askama::Error),
 }
 
 impl From<hopaganda_render::RenderError> for Error {

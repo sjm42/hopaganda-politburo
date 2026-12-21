@@ -14,13 +14,14 @@ async fn index(State(app): State<Operator>, headers: HeaderMap) -> Result<Html<S
     render(&app, &checked, None).await
 }
 
-async fn render(app: &Operator, checked: &Session, issue: Option<&str>) -> Result<Html<String>> {
+async fn render(app: &Operator, checked: &Session, issue: Option<&'static str>) -> Result<Html<String>> {
     let sites = app.storage.call(|db| Box::pin(db.sites())).await?;
-    let mut context = view(checked);
-    context.insert("navigation", "sites");
-    context.insert("sites", &sites);
-    context.insert("issue", &issue);
-    Ok(Html(app.templates.render("sites.html", &context)?))
+    let page = crate::pages::SitesPage {
+        chrome: chrome(checked, "sites"),
+        sites,
+        issue,
+    };
+    Ok(Html(page.render()?))
 }
 
 async fn finish(app: &Operator, checked: &Session, result: Result<()>) -> Result<Response> {

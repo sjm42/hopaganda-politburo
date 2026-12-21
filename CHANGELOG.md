@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Render operator pages with Askama instead of Tera. Templates compile into the binary, so a template syntax error,
+  an unknown field or a type mismatch fails the build instead of startup or a page view. Each page is a typed struct
+  in `src/pages.rs`. The pages render the same HTML as before; Tera, its runtime template parsing and the gzipped
+  template copies are gone.
+
 ## 1.2.2 (2026-12-21)
 
 - Let browsers cache the stylesheet, scripts, logo and favicon. Pages link them with a content version
