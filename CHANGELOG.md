@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- The relay policy editor shows saved Wi-Fi passwords instead of blanking them. Admin tokens stay hidden; only their
+  hashes are stored. An empty password still keeps the saved one for the same SSID and username, so a page opened
+  before the upgrade cannot wipe them, and open networks remain unsupported: a new profile without a password is
+  refused.
+
 ## 1.7.1 (2026-12-21)
 
 - Fleet and Relay management list relays with an assigned hostname first, in hostname order regardless of case,

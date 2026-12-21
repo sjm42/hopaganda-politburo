@@ -149,7 +149,8 @@
             <label>Wi-Fi profiles (JSON)
               <textarea id="policy-wifi" name="wifi"{{ self.invalid("wifi")|safe }} rows="8" spellcheck="false" aria-describedby="wifi-help">{{ wifi }}</textarea>
             </label>
-            <small id="wifi-help">Leave a password empty to keep it for the same SSID and username.</small>
+            <small id="wifi-help">Passwords are shown as saved. Every profile needs one: open networks are not supported. An empty password keeps the
+              saved one for the same SSID and username.</small>
           </div>
           <label>Display defaults (JSON)
             <textarea id="policy-display_defaults" name="display_defaults"{{ self.invalid("display_defaults")|safe }} rows="8" spellcheck="false">{{ defaults }}</textarea>

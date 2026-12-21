@@ -164,7 +164,7 @@ pub struct RelayPage {
     pub no_personal: bool,
     pub rollout: [Rollout; 2],
     pub rollout_relay: DeviceId,
-    /// Settings with Wi-Fi passwords and admin tokens removed.
+    /// Settings with admin tokens removed. Wi-Fi passwords are shown.
     pub settings: RelaySettings,
     pub wifi: String,
     pub defaults: String,

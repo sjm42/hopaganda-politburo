@@ -239,11 +239,8 @@ async fn render_relay_with(
         || displays
             .iter()
             .any(|pairing| pairing.decision != "rejected" && pairing.name.contains(['.', '_']));
-    let settings = &mut policy.relay_settings;
-    for profile in &mut settings.wifi {
-        profile.password.clear();
-    }
-    settings.admin_token = None;
+    // Wi-Fi passwords stay visible for editing; admin tokens are stored only as hashes and never shown.
+    policy.relay_settings.admin_token = None;
     policy.display_defaults.admin_token = None;
     let pairings = [
         ("pending", "Pending"),

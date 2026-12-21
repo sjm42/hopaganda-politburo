@@ -365,7 +365,8 @@ async fn enrollment_window_replacement_collect_confirm_and_expiry() {
     let rendered = String::from_utf8(body(assigned).await).unwrap();
     assert_eq!(status, StatusCode::OK, "{rendered}");
     assert!(rendered.contains("workshop"));
-    assert!(!rendered.contains("fictional-test-wifi-password"));
+    // The despot edits Wi-Fi passwords in the clear.
+    assert!(rendered.contains("fictional-test-wifi-password"));
     let pending = enrollment(RELAY_B, 9);
     device_json(&api, "enrollments", None, &pending).await;
     decision(&store, &pending, &broker, false).await;
@@ -483,7 +484,7 @@ async fn policy_form_rejects_invalid_fields_and_publishes_only_valid_records() {
     let html = String::from_utf8(body(page).await).unwrap();
     assert!(html.contains("Heartbeat must be between 10 and 3600 seconds."));
     assert!(html.contains(r##"href="#policy-heartbeat_s""##));
-    assert!(!html.contains("fictional-test-wifi-password"));
+    assert!(html.contains("fictional-test-wifi-password"));
 
     let huge_ca = "-----BEGIN CERTIFICATE-----\n".to_string() + &"x".repeat(7800);
     let large_wifi = serde_json::to_string(&[1, 2, 3].map(|n| WifiProfile {
