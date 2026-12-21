@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 (2026-12-21)
 
 - Render operator pages with Askama instead of Tera. Templates compile into the binary, so a template syntax error,
   an unknown field or a type mismatch fails the build instead of startup or a page view. Each page is a typed struct
