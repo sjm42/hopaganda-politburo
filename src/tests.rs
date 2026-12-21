@@ -389,6 +389,50 @@ async fn signed_out_pages_lead_to_sign_in_and_back() {
 }
 
 #[tokio::test]
+async fn change_counter_moves_on_writes_and_needs_a_session() {
+    let dir = tempdir().unwrap();
+    let (store, _) = Storage::open(dir.path(), false).await.unwrap();
+    let app = http::operator(store.clone(), Auth::new(PHC.clone()).unwrap(), None).unwrap();
+    let signed_out = request(&app, "GET", "/api/v1/changes", &[], "").await;
+    assert_eq!(signed_out.status(), StatusCode::UNAUTHORIZED);
+    let (cookie, csrf) = session(&app).await;
+    let counter = async || {
+        let response = request(&app, "GET", "/api/v1/changes", &[("cookie", &cookie)], "").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let value: Value = serde_json::from_slice(&body(response).await).unwrap();
+        value["changes"].as_u64().unwrap()
+    };
+
+    // A form post moves it.
+    let before = counter().await;
+    let headers = [
+        ("content-type", "application/x-www-form-urlencoded"),
+        ("cookie", cookie.as_str()),
+    ];
+    let form = format!("csrf={csrf}&name=Fictional+Pier");
+    assert_eq!(
+        request(&app, "POST", "/sites", &headers, form).await.status(),
+        StatusCode::SEE_OTHER
+    );
+    let after_post = counter().await;
+    assert!(after_post > before);
+
+    // So does a database write that comes from no request, as from MQTT. The worker checks after the job, so the
+    // following job sees the counter moved.
+    store
+        .call(|db| Box::pin(async move { db.create_site("Fictional Quay").await }))
+        .await
+        .unwrap();
+    store.call(|db| Box::pin(db.sites())).await.unwrap();
+    assert!(counter().await > after_post);
+
+    // Pages carry the value read before rendering.
+    let page = request(&app, "GET", "/sites", &[("cookie", &cookie)], "").await;
+    let shown: u64 = page.headers()["x-politburo-changes"].to_str().unwrap().parse().unwrap();
+    assert!(shown >= after_post);
+}
+
+#[tokio::test]
 async fn operator_branding_is_embedded_and_served_only_on_operator_port() {
     let dir = tempdir().unwrap();
     let (store, _) = Storage::open(dir.path(), false).await.unwrap();

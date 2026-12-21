@@ -77,6 +77,7 @@ impl Storage {
                         None => break,
                     }
                 }
+                db.note_changes().await;
             }
         });
         Ok((Self(sender), task))
@@ -103,6 +104,8 @@ impl Storage {
 
 pub struct Database {
     connection: Connection,
+    /// The connection's `total_changes()` when last checked, for the page change counter.
+    written: i64,
     state_dir: PathBuf,
     enrollment: management::Enrollments,
     journal: management::Journal,
@@ -196,9 +199,23 @@ impl Database {
             enrollment: management::Enrollments::new()?,
             journal,
             connection,
+            written: 0,
             state_dir,
             _lock: lock,
         })
+    }
+
+    /// Move the page change counter when this connection has written since the last check. A failed check counts as
+    /// a change, so pages refetch rather than miss one.
+    async fn note_changes(&mut self) {
+        let total = match first(&self.connection, "SELECT total_changes()", ()).await {
+            Ok(Some(row)) => row.get::<i64>(0).ok(),
+            _ => None,
+        };
+        if total != Some(self.written) {
+            crate::changes::mark();
+        }
+        self.written = total.unwrap_or(self.written);
     }
 
     pub async fn password(&self) -> Result<String> {

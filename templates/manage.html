@@ -11,7 +11,7 @@
   </header>
 
   <div class="columns">
-    <section class="panel" id="relays" aria-labelledby="relays-title">
+    <section class="panel" data-live id="relays" aria-labelledby="relays-title">
       <h2 id="relays-title">Relays</h2>
       {% if relays %}
       <ul class="records">
@@ -36,7 +36,7 @@
       {% endif %}
     </section>
 
-    <section class="panel" id="enrollment" aria-labelledby="enrollment-title">
+    <section class="panel" data-live id="enrollment" aria-labelledby="enrollment-title">
       <div class="row heading-row">
         <h2 id="enrollment-title">Enrollment</h2>
         {% if window_open %}<span class="badge on">Window open</span>
@@ -62,6 +62,7 @@
     </section>
   </div>
 
+  <div data-live id="pending-enrollments">
   {% if enrollments %}
   <section class="panel" aria-labelledby="pending-title">
     <h2 id="pending-title">Pending enrollments</h2>
@@ -118,6 +119,7 @@
     </ul>
   </section>
   {% endif %}
+  </div>
 
   <section class="panel" id="firmware" aria-labelledby="firmware-title">
     <h2 id="firmware-title">Firmware</h2>
@@ -126,6 +128,7 @@
       <label>Display package or relay image <input type="file" name="firmware" required></label>
       <button type="submit" class="primary">Upload</button>
     </form>
+    <div data-live id="firmware-files">
     {% if files %}
     <ul class="records">
       {% for file in files %}
@@ -158,5 +161,6 @@
     {% else %}
     <p class="hint">No firmware uploaded.</p>
     {% endif %}
+    </div>
   </section>
 {% endblock content %}

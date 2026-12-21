@@ -54,6 +54,7 @@ pub fn operator(storage: Storage, auth: Auth, setup: Option<crate::operator::Set
     };
     let api = Router::new()
         .route("/api/v1/session", get(session_info))
+        .route("/api/v1/changes", get(changes))
         .route("/api/v1/content", post(create))
         .route("/api/v1/content/preview.png", post(preview_draft))
         .route("/api/v1/content/{id}", get(inspect).put(replace))
@@ -70,6 +71,15 @@ pub fn operator(storage: Storage, auth: Auth, setup: Option<crate::operator::Set
                 (
                     [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
                     include_str!("../templates/content.js"),
+                )
+            }),
+        )
+        .route(
+            "/assets/live.js",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("../templates/live.js"),
                 )
             }),
         )
@@ -104,14 +114,20 @@ pub fn operator(storage: Storage, auth: Auth, setup: Option<crate::operator::Set
         .merge(crate::operator::routes())
         .with_state(state)
         .layer(DefaultBodyLimit::max(16 * 1024))
+        .layer(middleware::from_fn(crate::changes::after_writes))
         .layer(middleware::from_fn(sign_in_pages))
         .layer(middleware::from_fn(operator_headers))
         .layer(middleware::from_fn(http_version)))
 }
 
 async fn operator_headers(request: Request, next: Next) -> Response {
+    // Read before the handler, so a change made while a page renders makes the page refetch once more.
+    let changes = crate::changes::current();
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
+    if let Ok(value) = HeaderValue::from_str(&changes.to_string()) {
+        headers.insert("x-politburo-changes", value);
+    }
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
@@ -258,6 +274,11 @@ fn set_cookie(response: &mut Response, name: &str, value: &str, max_age: u64) ->
         .map_err(|_| Error::Invalid("invalid cookie value"))?;
     response.headers_mut().append(header::SET_COOKIE, header);
     Ok(())
+}
+
+/// The page change counter. A signed-out caller gets the API's 401, which tells an open page its session ended.
+async fn changes() -> Json<Value> {
+    Json(json!({ "changes": crate::changes::current() }))
 }
 
 async fn session_info(Extension(session): Extension<Session>) -> Json<Value> {

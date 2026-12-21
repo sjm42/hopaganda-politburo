@@ -1,5 +1,6 @@
 mod auth;
 mod broker;
+mod changes;
 mod content;
 mod device;
 mod error;

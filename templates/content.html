@@ -5,7 +5,7 @@
     <h1>Content</h1>
     <a class="button primary" href="/content/new">Create content</a>
   </header>
-  <section class="panel" aria-label="Saved content">
+  <section class="panel" data-live id="content-list" aria-label="Saved content">
     {% if entries %}
     <ul class="records">
       {% for entry in entries %}

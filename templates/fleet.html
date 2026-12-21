@@ -6,6 +6,7 @@
     <h1>Fleet</h1>
     <a class="button" href="/manage">Manage relays</a>
   </header>
+  <div data-live id="fleet-groups">
   {% for group in groups %}
   <section class="panel" aria-labelledby="fleet-group-{{ loop.index }}">
     <h2 id="fleet-group-{{ loop.index }}">{{ group.name }}</h2>
@@ -65,14 +66,14 @@
         </tr>
         <tr class="fleet-details">
           <td colspan="7">
-            <details class="fleet-section">
+            <details class="fleet-section" id="fleet-{{ row.relay.relay }}-rollout">
               <summary>Firmware rollout</summary>
               {% set rollout = row.rollout %}
               {% set rollout_relay = row.relay.relay %}
               {% include "firmware-rollout.html" %}
             </details>
             {% if row.displays %}
-            <details class="fleet-section">
+            <details class="fleet-section" id="fleet-{{ row.relay.relay }}-displays">
               <summary>Display status · {{ row.displays | length }} approved</summary>
               {% set display_rows = row.displays %}
               {% set relay_content_revision = row.delivery.current_content %}
@@ -92,4 +93,5 @@
   {% else %}
   <p class="panel">No relays enrolled.</p>
   {% endfor %}
+  </div>
 {% endblock content %}

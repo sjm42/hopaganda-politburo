@@ -63,6 +63,7 @@ impl Api {
             .fallback(|| async { DeviceError(Error::NotFound) })
             .method_not_allowed_fallback(|| async { DeviceError(Error::NotFound) })
             .layer(middleware::from_fn_with_state(self.clone(), admit))
+            .layer(middleware::from_fn(crate::changes::after_writes))
             .with_state(self);
         Router::new()
             .route("/health", get(|| async { "ok\n" }))

@@ -14,6 +14,7 @@
       <button type="submit" class="primary">Create site</button>
     </form>
   </section>
+  <div data-live id="site-list">
   {% for site in sites %}
   <section class="panel" aria-labelledby="site-{{ site.id }}">
     <h2 id="site-{{ site.id }}">{{ site.name }}</h2>
@@ -31,4 +32,5 @@
     {% endif %}
   </section>
   {% endfor %}
+  </div>
 {% endblock content %}

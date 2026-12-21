@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 (2026-12-21)
 
 - List firmware newest upload first with upload time, build and the number of relay policies using each file.
   Delete unused files. Migration 7 adds the build and the policy flags; builds of earlier uploads are read once from
@@ -8,6 +8,10 @@
 - Let a relay policy follow **Latest** for its relay image and display package: the highest version, the newest
   upload among equal versions. New uploads roll out to following relays.
 - Show the assigned and reported firmware by version and build with a shortened file digest.
+- Keep status current without reloading: every five seconds while the tab is visible, pages read a change counter
+  (`GET /api/v1/changes`, moved by every database write and non-read request) and refetch themselves only when it
+  moved, or once a minute. Only what changed is updated, keeping open sections, scroll position and forms being
+  edited. A notice tells when Politburo is unreachable or the session has ended.
 
 ## 1.1.0 (2026-12-21)
 

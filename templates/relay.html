@@ -4,7 +4,7 @@
 {% block content %}
   <header class="page-heading">
     <div class="row">
-      <div>
+      <div data-live id="relay-heading">
         <h1>Relay <span class="device-id">{{ id }}</span></h1>
         {% if address %}<p class="hint">Local web interface <a href="http://{{ address }}/" target="_blank" rel="noopener noreferrer">{{ address }}</a></p>{% endif %}
       </div>
@@ -64,7 +64,7 @@
     <p><a href="/content/new">Create content</a> to assign a default to this relay.</p>
     {% endif %}
   </section>
-  <section class="panel" id="delivery" aria-labelledby="delivery-title">
+  <section class="panel" data-live id="delivery" aria-labelledby="delivery-title">
     <h2 id="delivery-title">Relay delivery</h2>
     <p>Broker availability
       {% if availability %}
@@ -111,7 +111,7 @@
   <p class="notice">Displays have no WPA-Personal profile to inherit for maintenance Wi-Fi.</p>
   {% endif %}
 
-  <section class="panel" id="rollout" aria-labelledby="rollout-title">
+  <section class="panel" data-live id="rollout" aria-labelledby="rollout-title">
     <h2 id="rollout-title">Firmware rollout</h2>
     {% include "firmware-rollout.html" %}
   </section>
@@ -202,7 +202,7 @@
     </form>
   </section>
 
-  <section class="panel" id="pairings" aria-labelledby="pairings-title">
+  <section class="panel" data-live id="pairings" aria-labelledby="pairings-title">
     <h2 id="pairings-title">Display pairings</h2>
     {% for group in pairings %}
     <h3>{{ group.label }}</h3>
@@ -247,12 +247,12 @@
     {% endfor %}
   </section>
 
-  <section class="panel" id="display-status" aria-labelledby="display-status-title">
+  <section class="panel" data-live id="display-status" aria-labelledby="display-status-title">
     <h2 id="display-status-title">Approved display status</h2>
     {% include "display-status.html" %}
   </section>
 
-  <section class="panel" id="backups" aria-labelledby="backups-title">
+  <section class="panel" data-live id="backups" aria-labelledby="backups-title">
     <h2 id="backups-title">Relay backups</h2>
     {% if backups %}
       <p class="hint">Restore an archive through the relay's local admin UI.</p>
@@ -275,7 +275,7 @@
     {% endif %}
   </section>
 
-  <section class="panel" id="observations" aria-labelledby="observations-title">
+  <section class="panel" data-live id="observations" aria-labelledby="observations-title">
     <h2 id="observations-title">Observations</h2>
     {% if status %}
     <ul class="records">

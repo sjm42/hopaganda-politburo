@@ -237,20 +237,6 @@ if (assignment) {
   });
 }
 
-for (const time of document.querySelectorAll("time[data-utc-ms]")) {
-  const date = new Date(Number(time.dataset.utcMs));
-  if (Number.isFinite(date.getTime())) {
-    time.dateTime = date.toISOString();
-    // Whole seconds; in status tables the date and the time go on separate lines to keep columns narrow.
-    const [day, clock] = date.toISOString().slice(0, 19).split("T");
-    if (time.closest(".status-table")) {
-      time.replaceChildren(day, document.createElement("br"), `${clock} UTC`);
-    } else {
-      time.textContent = `${day} ${clock} UTC`;
-    }
-  }
-}
-
 const policyForm = document.querySelector("[data-policy-form]");
 if (policyForm) {
   const notice = policyForm.querySelector("#policy-error");
@@ -294,9 +280,10 @@ if (policyForm) {
   });
 }
 
-const nameWarning = document.querySelector("[data-hostname-warning]");
-if (nameWarning) {
+// Delegated, so names in a pairing list that live.js updated still count.
+document.addEventListener("input", event => {
+  const warning = document.querySelector("[data-hostname-warning]");
+  if (!warning || !(event.target instanceof Element) || !event.target.matches("[data-device-name]")) return;
   const names = Array.from(document.querySelectorAll("[data-device-name]"));
-  const updateWarning = () => { nameWarning.hidden = !names.some(field => /[._]/.test(field.value)); };
-  for (const name of names) name.addEventListener("input", updateWarning);
-}
+  warning.hidden = !names.some(field => /[._]/.test(field.value));
+});
