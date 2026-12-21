@@ -167,7 +167,11 @@ async fn administer(storage: &Storage, action: Admin) -> Result<()> {
 }
 
 async fn serve(config: Config) -> Result<()> {
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), "Hopaganda Politburo starting");
+    tracing::info!(
+        version = pages::version(),
+        build = pages::build(),
+        "Hopaganda Politburo starting"
+    );
     let (operator_bind, device_bind) = config.listener_binds()?;
     let (operator_listener, operator_tls) = config.operator.open(operator_bind).await?;
     let (device_listener, device_tls, device_identity) = config.device.open_device(device_bind).await?;

@@ -1603,6 +1603,7 @@ async fn fleet_reports_presence_and_ages_status_using_the_configured_heartbeat()
         ">Missing</small>",
         "0 paired on the relay",
         "<strong>0 of 0</strong> up to date",
+        &format!("Version {} · build {}", crate::pages::version(), crate::pages::build()),
     ] {
         assert!(old.contains(text), "{text}");
     }

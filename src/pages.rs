@@ -22,6 +22,36 @@ pub struct Chrome {
     pub navigation: &'static str,
 }
 
+/// Politburo's version, for the page header.
+pub fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+/// The running executable's build: the first 8 hex digits of its SHA-256, as relay and display builds are of their
+/// images. `unknown` when the executable cannot be read.
+pub fn build() -> &'static str {
+    static BUILD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    BUILD.get_or_init(|| executable_digest().unwrap_or_else(|_| "unknown".to_owned()))
+}
+
+fn executable_digest() -> std::io::Result<String> {
+    use std::io::Read;
+
+    use sha2::{Digest, Sha256};
+
+    // Linux keeps /proc/self/exe readable even after an upgrade replaces the file on disk.
+    let mut file = std::fs::File::open("/proc/self/exe").or_else(|_| std::fs::File::open(std::env::current_exe()?))?;
+    let mut digest = Sha256::new();
+    let mut buffer = vec![0; 64 * 1024];
+    loop {
+        match file.read(&mut buffer)? {
+            0 => break,
+            read => digest.update(&buffer[..read]),
+        }
+    }
+    Ok(hex::encode(&digest.finalize()[..4]))
+}
+
 /// The content version in asset URLs, so browsers may cache assets for good.
 pub fn asset_tag() -> &'static str {
     crate::http::asset_tag()

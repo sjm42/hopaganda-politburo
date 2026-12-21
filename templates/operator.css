@@ -64,6 +64,11 @@ body {
 /* The service's name beside the wordmark, in its condensed capitals over the same red rule. */
 .banner {
   margin: 0 auto;
+  text-align: center;
+}
+
+.banner-name {
+  margin: 0;
   padding-left: 0.06em;
   color: var(--text);
   font-family: Oswald, "Bebas Neue", "League Gothic", Anton, Impact, "Arial Narrow", "Noto Sans ExtraCondensed Black",
@@ -76,7 +81,7 @@ body {
   text-transform: uppercase;
 }
 
-.banner::after {
+.banner-name::after {
   content: "";
   display: block;
   height: 6px;
@@ -84,9 +89,27 @@ body {
   background: var(--accent);
 }
 
+.build {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 0.8rem;
+  letter-spacing: 0.04em;
+}
+
 @media (max-width: 760px) {
   .banner {
+    order: 1;
+    flex-basis: 100%;
+    text-align: left;
+  }
+
+  .banner-name {
     display: none;
+  }
+
+  .build {
+    margin-top: 0;
   }
 }
 

@@ -16,7 +16,12 @@
       <a class="brand" href="/" aria-label="Hopaganda Politburo home">
         <img src="/assets/logo.png?v={{ crate::pages::asset_tag() }}" alt="Hopaganda" width="1200" height="560">
       </a>
-      <p class="banner" aria-hidden="true">Politburo</p>
+      <div class="banner">
+        <p class="banner-name" aria-hidden="true">Politburo</p>
+        {% if !chrome.navigation.is_empty() %}
+        <small class="build">Version {{ crate::pages::version() }} · build {{ crate::pages::build() }}</small>
+        {% endif %}
+      </div>
       {% if !chrome.navigation.is_empty() %}
       <form method="post" action="/logout">
         <input type="hidden" name="csrf" value="{{ chrome.csrf }}">

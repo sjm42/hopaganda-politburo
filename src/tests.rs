@@ -359,6 +359,8 @@ async fn signed_out_pages_lead_to_sign_in_and_back() {
     let csrf = login_cookie.split_once('=').unwrap().1.to_owned();
     let html = String::from_utf8(body(page).await).unwrap().replace("&#x2F;", "/");
     assert!(html.contains(r#"name="next" value="/content""#));
+    // Only signed-in pages tell the version and build.
+    assert!(!html.contains(crate::pages::version()) && !html.contains("class=\"build\""));
     let headers = [
         ("content-type", "application/x-www-form-urlencoded"),
         ("cookie", login_cookie.as_str()),

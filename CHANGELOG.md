@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.0 (2026-12-21)
+
+- Signed-in pages show Politburo's version and build under the banner; on narrow screens the line moves below the
+  logo. The build is the first 8 hex digits of the executable's SHA-256, as for relay and display images. The
+  start-up log records the build beside the version.
+
 ## 1.6.1 (2026-12-21)
 
 - A "Politburo" banner in the page header, between the wordmark and **Sign out**, in the wordmark's condensed

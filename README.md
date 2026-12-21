@@ -8,14 +8,16 @@ E1002 PNGs. Politburo queues updates during broker outages and rebuilds retained
 lists when it reconnects.
 
 The operator GUI uses the relay's Hopaganda branding and adapts to phone and desktop screens. The service embeds
-its templates, stylesheet, logo and icon in the binary.
+its templates, stylesheet, logo and icon in the binary. Signed-in pages show Politburo's version and build under the
+banner, and the start-up log records both. As for relay and display images, the build is the first 8 hex digits of
+the binary's SHA-256: `sha256sum hopaganda-politburo | cut -c1-8` names the build a page should show.
 Use **Content** to create and edit sign templates, preview a draft for the E1002 and then assign the saved item on a
 relay's **Default content** panel.
 The relay page shows delivery for content, settings and the approved display list, with observation times and any
 settings or display-list refusals reported by the relay.
 Open **Fleet** for relay presence, firmware, the default content and its delivery, and how many approved displays
-show the latest content. Relays appear by their assigned hostname, like displays by their names. Status older than three heartbeat
-intervals marks a relay missing.
+show the latest content. Relays appear by their assigned hostname, like displays by their names. Status older than
+three heartbeat intervals marks a relay missing.
 Status on Fleet, relay management, relay pages, sites and the content list stays current while the tab is visible.
 Every ten seconds the page reads a change counter (`GET /api/v1/changes`), which moves on every database write and
 every non-read request; the page refetches itself only when it moved, and once a minute for changes that come from
