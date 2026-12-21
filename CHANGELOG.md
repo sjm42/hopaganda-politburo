@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.1 (2026-12-21)
 
 - A "Politburo" banner in the page header, between the wordmark and **Sign out**, in the wordmark's condensed
   capitals over its red rule. Narrow screens leave it out.
