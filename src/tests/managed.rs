@@ -1428,6 +1428,22 @@ async fn despot_manages_sites_and_moves_relays_between_fleet_groups() {
     );
     assert!(fleet[unassigned..].contains(&RELAY_B.to_string()));
     assert!(fleet[unassigned..].contains("Pending content <strong>0</strong> · Pending settings <strong>1</strong>"));
+    // A named relay lists before unnamed ones, whatever their IDs.
+    let manage = read("/manage").await;
+    assert!(manage.find(&RELAY_A.to_string()).unwrap() < manage.find(&RELAY_B.to_string()).unwrap());
+    store
+        .call(|db| {
+            Box::pin(async move {
+                let mut policy = db.relay_policy(RELAY_B).await?;
+                policy.relay_settings.hostname = "beech-relay".to_owned();
+                db.set_policy(RELAY_B, policy).await
+            })
+        })
+        .await
+        .unwrap();
+    let manage = read("/manage").await;
+    assert!(manage.find(&RELAY_B.to_string()).unwrap() < manage.find(&RELAY_A.to_string()).unwrap());
+    assert!(manage.contains(&format!(r#"beech-relay · <span class="device-id">{RELAY_B}</span>"#)));
     let blocked = post(&delete, &[("csrf", &csrf)], StatusCode::CONFLICT).await;
     assert!(
         String::from_utf8(body(blocked).await)

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fleet and Relay management list relays with an assigned hostname first, in hostname order regardless of case,
+  then the others by relay ID. They were in relay ID order.
+
 ## 1.7.0 (2026-12-21)
 
 - Signed-in pages show Politburo's version and build under the banner; on narrow screens the line moves below the

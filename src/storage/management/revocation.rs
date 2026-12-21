@@ -169,13 +169,13 @@ impl Database {
         Ok(())
     }
 
+    /// Relays with an assigned hostname first, in hostname order, then the others by ID.
     pub async fn relay_rows(&self) -> Result<Vec<RelayRow>> {
         let mut rows = self
             .connection
             .query(
                 "SELECT m.relay_id, m.model, m.firmware, m.fenced, m.epoch, m.build, m.site_id, r.payload, m.settings
-                 FROM managed_relays m LEFT JOIN managed_reports r ON r.relay_id=m.relay_id AND r.topic='status'
-                 ORDER BY m.relay_id",
+                 FROM managed_relays m LEFT JOIN managed_reports r ON r.relay_id=m.relay_id AND r.topic='status'",
                 (),
             )
             .await?;
@@ -207,6 +207,8 @@ impl Database {
                 kick_pending: revoked.is_some_and(|(_, done)| !done),
             });
         }
+        // Named relays first, by hostname regardless of case, then the rest by ID.
+        entries.sort_by_cached_key(|row| (row.hostname.is_empty(), row.hostname.to_lowercase(), row.relay.0));
         Ok(entries)
     }
 
