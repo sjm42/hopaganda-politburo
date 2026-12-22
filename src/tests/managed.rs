@@ -2410,3 +2410,60 @@ async fn despot_pairs_a_display_by_code_and_its_submission_is_approved_once() {
         }
     }
 }
+
+#[tokio::test]
+async fn pages_show_where_relays_connect_from() {
+    use tower::ServiceExt;
+
+    let temp = tempdir().unwrap();
+    let (store, _) = Storage::open(temp.path(), false).await.unwrap();
+    let broker = broker_access();
+    let api = Api::new(store.clone(), broker.clone()).router();
+    let credentials = enrolled(&store, &api, &broker, RELAY_A, 61).await;
+    let callbacks = broker::callbacks(store.clone(), CentralAccount::new("politburo", "central", "fictional"));
+    let gui = operator(&store);
+    let (cookie, _) = session(&gui).await;
+    let page = async |path: &str| {
+        String::from_utf8(body(request(&gui, "GET", path, &[("cookie", &cookie)], "").await).await).unwrap()
+    };
+    // The TLS listener records each connection's source address; a mapped IPv4 address reads as IPv4.
+    let revisions = async |from: &str| {
+        let auth = bearer(&credentials.device_token);
+        let request = axum::http::Request::post("/device/v1/revisions")
+            .header("content-type", "application/json")
+            .header("authorization", auth)
+            .extension(from.parse::<std::net::IpAddr>().unwrap())
+            .body(axum::body::Body::from(
+                managed::encode(&RevisionCheck::default()).unwrap(),
+            ))
+            .unwrap();
+        assert_eq!(api.clone().oneshot(request).await.unwrap().status(), StatusCode::OK);
+    };
+    let login = async |from: Option<&str>| {
+        let mut fields = vec![
+            ("username", credentials.mqtt.username.as_str()),
+            ("clientid", credentials.mqtt.client_id.as_str()),
+            ("password", credentials.mqtt.password.as_str()),
+            ("protocol", "4"),
+        ];
+        fields.extend(from.map(|from| ("ipaddress", from)));
+        assert_eq!(callback(&callbacks, "/mqtt/auth", &fields).await, "allow");
+    };
+    assert!(!page("/fleet").await.contains("Where the relay connects"));
+    login(None).await;
+    assert!(!page("/fleet").await.contains("Where the relay connects"));
+
+    revisions("::ffff:203.0.113.7").await;
+    login(Some("198.51.100.9:51234")).await;
+    let both = "203.0.113.7 (HTTPS) · 198.51.100.9 (MQTT)";
+    assert!(page("/fleet").await.contains(&format!("From {both}")));
+    assert!(page("/manage").await.contains(&format!("Connects from {both}")));
+    assert!(
+        page(&format!("/manage/relays/{RELAY_A}"))
+            .await
+            .contains(&format!("Connects from {both}"))
+    );
+
+    revisions("198.51.100.9").await;
+    assert!(page("/fleet").await.contains(">From 198.51.100.9</small>"));
+}

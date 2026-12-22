@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Fleet, Relay management and the relay page show where each relay connects from, beside its local web interface
+  link: the source address of its device HTTPS requests and of its broker login, both direct connections, so behind
+  NAT the site's public address. When the two differ, both are shown by channel. Politburo stores each address when
+  it changes (migration 009). The broker address needs `ipaddress = "%a"` in RMQTT's `http_auth_req.params`; the
+  Debian runbook and bench guide include it, and Politburo accepts logins without it.
+
 ## 1.8.1 (2026-12-21)
 
 - Display status shows the running firmware and the assigned package side by side as version and build, instead of

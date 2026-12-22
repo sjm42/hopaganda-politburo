@@ -25,7 +25,7 @@ use tokio_util::io::ReaderStream;
 use crate::{
     error::{Error, Result},
     files,
-    storage::{Collection, Database, MqttIdentity, Storage, digest},
+    storage::{Channel, Collection, Database, MqttIdentity, Storage, digest},
 };
 
 #[derive(Clone)]
@@ -210,13 +210,25 @@ fn bearer(headers: &HeaderMap) -> Result<[u8; 32]> {
     Ok(digest(token))
 }
 
+/// Run `action` for the relay that `token` identifies, noting the address its request came from.
 async fn with_device<T: Send + 'static>(
     db: &mut Database,
     token: [u8; 32],
+    peer: Option<IpAddr>,
     action: impl AsyncFnOnce(&Database, DeviceId) -> Result<T>,
 ) -> Result<T> {
     let relay = db.device_identity(token).await?.ok_or(Error::UnauthorizedDevice)?;
+    if let Some(peer) = peer
+        && let Err(error) = db.relay_seen_from(relay, Channel::Https, peer).await
+    {
+        tracing::warn!(%relay, %error, "Could not note the relay's address");
+    }
     action(db, relay).await
+}
+
+/// The source address of a device request, as the TLS listener records it.
+fn peer(request: &Request) -> Option<IpAddr> {
+    request.extensions().get::<IpAddr>().copied()
 }
 
 async fn enroll(State(api): State<Api>, request: Request) -> DeviceResult<Response> {
@@ -255,11 +267,12 @@ async fn confirm(State(api): State<Api>, headers: HeaderMap) -> DeviceResult<Sta
 
 async fn pairing(State(api): State<Api>, request: Request) -> DeviceResult<Response> {
     let token = bearer(request.headers())?;
+    let peer = peer(&request);
     let pairing: PairingRequest = json(request).await?;
     let state = api
         .store
         .call(move |db| {
-            Box::pin(with_device(db, token, async move |db, relay| {
+            Box::pin(with_device(db, token, peer, async move |db, relay| {
                 db.pending_pairing(relay, pairing).await
             }))
         })
@@ -269,11 +282,12 @@ async fn pairing(State(api): State<Api>, request: Request) -> DeviceResult<Respo
 
 async fn revisions(State(api): State<Api>, request: Request) -> DeviceResult<Response> {
     let token = bearer(request.headers())?;
+    let peer = peer(&request);
     let check: RevisionCheck = json(request).await?;
     let reply = api
         .store
         .call(move |db| {
-            Box::pin(with_device(db, token, async move |db, relay| {
+            Box::pin(with_device(db, token, peer, async move |db, relay| {
                 db.revision_check(relay, check).await
             }))
         })
@@ -283,6 +297,7 @@ async fn revisions(State(api): State<Api>, request: Request) -> DeviceResult<Res
 
 async fn backup(State(api): State<Api>, request: Request) -> DeviceResult<StatusCode> {
     let token = bearer(request.headers())?;
+    let peer = peer(&request);
     let initial = api
         .store
         .call(move |db| Box::pin(db.device_identity(token)))
@@ -299,7 +314,7 @@ async fn backup(State(api): State<Api>, request: Request) -> DeviceResult<Status
     let created = api
         .store
         .call(move |db| {
-            Box::pin(with_device(db, token, async move |db, relay| {
+            Box::pin(with_device(db, token, peer, async move |db, relay| {
                 db.write_backup(relay, metadata, bytes.to_vec()).await
             }))
         })
@@ -307,13 +322,15 @@ async fn backup(State(api): State<Api>, request: Request) -> DeviceResult<Status
     Ok(if created { StatusCode::CREATED } else { StatusCode::OK })
 }
 
-async fn firmware(State(api): State<Api>, Path(path): Path<String>, headers: HeaderMap) -> DeviceResult<Response> {
+async fn firmware(State(api): State<Api>, Path(path): Path<String>, request: Request) -> DeviceResult<Response> {
+    let headers = request.headers().clone();
+    let peer = peer(&request);
     let token = bearer(&headers)?;
     let digest = files::fingerprint(&path)?;
     let (file, size) = api
         .store
         .call(move |db| {
-            Box::pin(with_device(db, token, async move |db, relay| {
+            Box::pin(with_device(db, token, peer, async move |db, relay| {
                 db.firmware_for(relay, digest).await
             }))
         })

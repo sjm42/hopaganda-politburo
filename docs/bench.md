@@ -125,7 +125,7 @@ disconnect_if_pub_rejected = true
 http_auth_req.url = "http://127.0.0.1:$callback_port/mqtt/auth"
 http_auth_req.method = "post"
 http_auth_req.headers = { content-type = "application/x-www-form-urlencoded" }
-http_auth_req.params = { clientid = "%c", username = "%u", password = "%P", protocol = "%r" }
+http_auth_req.params = { clientid = "%c", username = "%u", password = "%P", protocol = "%r", ipaddress = "%a" }
 
 http_acl_req.url = "http://127.0.0.1:$callback_port/mqtt/acl"
 http_acl_req.method = "post"

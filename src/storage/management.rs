@@ -44,7 +44,7 @@ pub use reports::{
     version_build,
 };
 pub use revocation::Kick;
-pub use revocation::RelayRow;
+pub use revocation::{Channel, RelayRow};
 pub use sites::Site;
 
 pub(super) use enrollment::Enrollments;

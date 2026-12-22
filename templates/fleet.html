@@ -25,6 +25,7 @@
           <th scope="row">
             <a href="/manage/relays/{{ row.relay.relay }}">{% if !row.relay.hostname.is_empty() %}{{ row.relay.hostname }} · {% endif %}<span class="device-id">{{ row.relay.relay }}</span></a>
             {% if let Some(address) = row.relay.address %}<small><a href="http://{{ address }}/" target="_blank" rel="noopener noreferrer">{{ address }}</a></small>{% endif %}
+            {% if let Some(public) = row.relay.public.text() %}<small title="Where the relay connects to Politburo from">From {{ public }}</small>{% endif %}
             {% if row.relay.revoked.is_some() %}<small>Revoked</small>
             {% elif row.relay.fenced %}<small>Publishing fenced</small>{% endif %}
           </th>

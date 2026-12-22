@@ -132,7 +132,7 @@ disconnect_if_pub_rejected = true
 http_auth_req.url = "http://{callbacks}/mqtt/auth"
 http_auth_req.method = "post"
 http_auth_req.headers = {{ content-type = "application/x-www-form-urlencoded" }}
-http_auth_req.params = {{ clientid = "%c", username = "%u", password = "%P", protocol = "%r" }}
+http_auth_req.params = {{ clientid = "%c", username = "%u", password = "%P", protocol = "%r", ipaddress = "%a" }}
 http_acl_req.url = "http://{callbacks}/mqtt/acl"
 http_acl_req.method = "post"
 http_acl_req.headers = {{ content-type = "application/x-www-form-urlencoded" }}
@@ -712,6 +712,18 @@ async fn rmqtt_managed_callbacks_and_kick() {
     })
     .await
     .unwrap();
+
+    // The broker's login callback passes the client's address, which Politburo keeps for its pages once the relay
+    // is enrolled: here when the relay reconnects.
+    drop((client, driver));
+    sleep(Duration::from_millis(200)).await;
+    let (_client, mut driver) = AsyncClient::new(relay(), 8);
+    assert!(matches!(poll(&mut driver).await, Event::Incoming(Packet::ConnAck(_))));
+    let public = store
+        .call(|db| Box::pin(db.relay_public_address(RELAY_A)))
+        .await
+        .unwrap();
+    assert_eq!(public.mqtt.as_deref(), Some("127.0.0.1"));
 
     let manager = Management::new(management_addr, token).unwrap();
     let store_2 = store.clone();

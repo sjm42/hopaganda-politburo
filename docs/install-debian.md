@@ -595,7 +595,7 @@ disconnect_if_pub_rejected = true
 http_auth_req.url = "http://127.0.0.1:9090/mqtt/auth"
 http_auth_req.method = "post"
 http_auth_req.headers = { content-type = "application/x-www-form-urlencoded" }
-http_auth_req.params = { clientid = "%c", username = "%u", password = "%P", protocol = "%r" }
+http_auth_req.params = { clientid = "%c", username = "%u", password = "%P", protocol = "%r", ipaddress = "%a" }
 
 http_acl_req.url = "http://127.0.0.1:9090/mqtt/acl"
 http_acl_req.method = "post"
@@ -603,6 +603,10 @@ http_acl_req.headers = { content-type = "application/x-www-form-urlencoded" }
 http_acl_req.params = { access = "%A", username = "%u", clientid = "%c", topic = "%t" }
 TOML
 ```
+
+`ipaddress = "%a"` passes the client's address, which Politburo shows as where a relay connects from. It is
+optional: without it, Politburo shows only the address of the relay's device HTTPS requests. Restart RMQTT after
+adding it to an existing file.
 
 For the sample configuration, create the central publisher's password file once:
 

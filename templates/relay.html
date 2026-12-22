@@ -7,7 +7,10 @@
     <div class="row">
       <div data-live id="relay-heading">
         <h1>Relay {% if !settings.hostname.is_empty() %}{{ settings.hostname }} · {% endif %}<span class="device-id">{{ id }}</span></h1>
-        {% if let Some(address) = address %}<p class="hint">Local web interface <a href="http://{{ address }}/" target="_blank" rel="noopener noreferrer">{{ address }}</a></p>{% endif %}
+        {% if address.is_some() || public_address.is_some() %}<p class="hint">
+          {% if let Some(address) = address %}Local web interface <a href="http://{{ address }}/" target="_blank" rel="noopener noreferrer">{{ address }}</a>{% endif %}
+          {% if let Some(public) = public_address %}{% if address.is_some() %} · {% endif %}Connects from {{ public }}{% endif %}
+        </p>{% endif %}
       </div>
       <nav class="section-links" aria-label="On this page">
         <a href="#site">Site</a>

@@ -25,7 +25,8 @@
           <p class="hint">{{ relay.model }} ·
             {% if let Some(running) = relay.running %}{{ running }}{% if let Some(build) = relay.running_build %} · build {{ build }}{% endif %}
             {% else %}{{ relay.firmware }}{% if let Some(build) = relay.build %} · build {{ build }}{% endif %} at enrollment{% endif %}
-            {% if let Some(address) = relay.address %} · Local web interface <a href="http://{{ address }}/" target="_blank" rel="noopener noreferrer">{{ address }}</a>{% endif %}</p>
+            {% if let Some(address) = relay.address %} · Local web interface <a href="http://{{ address }}/" target="_blank" rel="noopener noreferrer">{{ address }}</a>{% endif %}
+            {% if let Some(public) = relay.public.text() %} · Connects from {{ public }}{% endif %}</p>
           {% if let Some(revoked) = relay.revoked %}
           <p>{{ revoked.reason }}</p>
           <p class="hint">{% if relay.kick_pending %}Broker disconnect pending{% else %}Broker disconnect confirmed{% endif %}</p>

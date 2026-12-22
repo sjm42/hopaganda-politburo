@@ -84,6 +84,16 @@ struct Login {
     clientid: String,
     password: String,
     protocol: String,
+    /// The client's address, from `ipaddress = "%a"` in the broker's callback parameters; optional.
+    #[serde(default)]
+    ipaddress: Option<String>,
+}
+
+/// An address as the broker writes it, alone or with a port.
+fn client_address(text: &str) -> Option<std::net::IpAddr> {
+    text.parse()
+        .ok()
+        .or_else(|| text.parse::<std::net::SocketAddr>().ok().map(|address| address.ip()))
 }
 
 async fn authenticate(
@@ -101,9 +111,21 @@ async fn authenticate(
     let Some(relay) = relay(&form.username, &form.clientid) else {
         return "deny";
     };
+    let address = form.ipaddress.as_deref().and_then(client_address);
     permission(
         app.store
-            .call(move |db| Box::pin(db.authenticate_mqtt(relay, Some(hash))))
+            .call(move |db| {
+                Box::pin(async move {
+                    let allowed = db.authenticate_mqtt(relay, Some(hash)).await?;
+                    if allowed
+                        && let Some(address) = address
+                        && let Err(error) = db.relay_seen_from(relay, crate::storage::Channel::Mqtt, address).await
+                    {
+                        tracing::warn!(%relay, %error, "Could not note the relay's address");
+                    }
+                    Ok(allowed)
+                })
+            })
             .await
             .unwrap_or(false),
     )

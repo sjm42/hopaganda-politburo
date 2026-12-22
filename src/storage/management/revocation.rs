@@ -100,6 +100,32 @@ impl Journal {
     }
 }
 
+/// How a relay reached Politburo.
+#[derive(Clone, Copy, Debug)]
+pub enum Channel {
+    Https,
+    Mqtt,
+}
+
+/// The source addresses a relay last reached Politburo from: device HTTPS and broker login. Usually its public
+/// address behind NAT.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct PublicAddress {
+    pub https: Option<String>,
+    pub mqtt: Option<String>,
+}
+
+impl PublicAddress {
+    /// One address when both channels agree or only one is known, else both by channel.
+    pub fn text(&self) -> Option<String> {
+        match (&self.https, &self.mqtt) {
+            (Some(https), Some(mqtt)) if https != mqtt => Some(format!("{https} (HTTPS) · {mqtt} (MQTT)")),
+            (Some(address), _) | (None, Some(address)) => Some(address.clone()),
+            (None, None) => None,
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct RelayRow {
     pub relay: DeviceId,
@@ -115,6 +141,8 @@ pub struct RelayRow {
     pub running_build: Option<String>,
     /// The relay's own Wi-Fi address from its latest status, for a link to its local web interface.
     pub address: Option<std::net::Ipv4Addr>,
+    /// Where the relay last reached Politburo from.
+    pub public: PublicAddress,
     pub fenced: bool,
     pub epoch: i64,
     pub revoked: Option<Revocation>,
@@ -169,12 +197,52 @@ impl Database {
         Ok(())
     }
 
+    /// Remember the address a relay reached Politburo from over `channel`, as the connection's source. Writes only when
+    /// the address changes.
+    pub async fn relay_seen_from(&self, relay: DeviceId, channel: Channel, address: std::net::IpAddr) -> Result<()> {
+        let sql = match channel {
+            Channel::Https => {
+                "UPDATE managed_relays SET https_address=?1, https_address_ms=?2
+                 WHERE relay_id=?3 AND https_address IS NOT ?1"
+            }
+            Channel::Mqtt => {
+                "UPDATE managed_relays SET mqtt_address=?1, mqtt_address_ms=?2
+                 WHERE relay_id=?3 AND mqtt_address IS NOT ?1"
+            }
+        };
+        self.connection
+            .execute(
+                sql,
+                params![address.to_canonical().to_string(), now_ms()?, relay.to_string()],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Where a relay last reached Politburo from.
+    pub async fn relay_public_address(&self, relay: DeviceId) -> Result<PublicAddress> {
+        let row = first(
+            &self.connection,
+            "SELECT https_address, mqtt_address FROM managed_relays WHERE relay_id=?1",
+            [relay.to_string()],
+        )
+        .await?;
+        Ok(match row {
+            Some(row) => PublicAddress {
+                https: row.get(0)?,
+                mqtt: row.get(1)?,
+            },
+            None => PublicAddress::default(),
+        })
+    }
+
     /// Relays with an assigned hostname first, in hostname order, then the others by ID.
     pub async fn relay_rows(&self) -> Result<Vec<RelayRow>> {
         let mut rows = self
             .connection
             .query(
-                "SELECT m.relay_id, m.model, m.firmware, m.fenced, m.epoch, m.build, m.site_id, r.payload, m.settings
+                "SELECT m.relay_id, m.model, m.firmware, m.fenced, m.epoch, m.build, m.site_id, r.payload, m.settings,
+                 m.https_address, m.mqtt_address
                  FROM managed_relays m LEFT JOIN managed_reports r ON r.relay_id=m.relay_id AND r.topic='status'",
                 (),
             )
@@ -194,6 +262,10 @@ impl Database {
             entries.push(RelayRow {
                 relay: id,
                 hostname,
+                public: PublicAddress {
+                    https: row.get(9)?,
+                    mqtt: row.get(10)?,
+                },
                 site_id: row.get(6)?,
                 model: row.get(1)?,
                 firmware: row.get(2)?,

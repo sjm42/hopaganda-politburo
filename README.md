@@ -27,7 +27,9 @@ it is saved or reset. No proxy setup beyond plain HTTP is needed.
 Use **Sites** to create and rename fleet groups, then assign relays from the **Site** section on each relay page.
 Fleet is the front page. It shows missing signs and relays with pending content or settings for each site, with
 relays without a site last: **No site**, or **All relays** while no site exists. Relays that report their Wi-Fi
-address link to their local web interface from Fleet, Relay management and the relay page.
+address link to their local web interface from Fleet, Relay management and the relay page. The same places show
+where each relay connects from: the source address of its device HTTPS requests and, with `ipaddress = "%a"` in
+RMQTT's login callback, of its broker connection. Behind NAT this is the site's public address.
 Expand approved displays in **Fleet**, or open a relay, to see check-in, power, settings adoption and content evidence.
 Check-in deadlines use the last confirmed settings and maximum jitter. After removing a sign over BLE, retire it on
 the relay page to stop counting it as missing.

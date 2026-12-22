@@ -154,6 +154,8 @@ pub struct RelayPage {
     pub chrome: Chrome,
     pub id: DeviceId,
     pub address: Option<Ipv4Addr>,
+    /// Where the relay last reached Politburo from, usually its public address.
+    pub public_address: Option<String>,
     pub sites: Vec<Site>,
     pub site_id: Option<i64>,
     pub content_entries: Vec<ContentEntry>,

@@ -204,6 +204,11 @@ async fn render_relay_with(
         })
         .await?;
     let firmware_latest = app.storage.call(move |db| Box::pin(db.firmware_latest(id))).await?;
+    let public_address = app
+        .storage
+        .call(move |db| Box::pin(db.relay_public_address(id)))
+        .await?
+        .text();
     let attempt = app.storage.call(move |db| Box::pin(db.pairing_attempt(id))).await?;
     let now = crate::storage::now_ms()?;
     let pairing_open = attempt.as_ref().is_some_and(PairingAttempt::open);
@@ -288,6 +293,7 @@ async fn render_relay_with(
         chrome: chrome(checked, "relay-detail"),
         id,
         address,
+        public_address,
         sites,
         site_id,
         content_entries: entries,
