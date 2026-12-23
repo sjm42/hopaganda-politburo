@@ -1,5 +1,7 @@
 # Operating the managed signs
 
+[The same processes as diagrams](flows.md)
+
 Site staff handle the relay and displays on site. The despot signs in to the private Politburo GUI to approve
 devices and change assignments. The example site is North Gallery, with an Entrance sign.
 
@@ -44,11 +46,11 @@ Firmware is too large for LoRa. A remote relay with Wi-Fi of its own fetches it 
 1. Under **Relay management › Service Wi-Fi**, once, enter the name and password of a network you can bring along, such
    as your phone's hotspot. It must be on 2.4 GHz; on an iPhone turn on *Maximise Compatibility*. The password is
    visible there, as displays and relays get it too. A relay can have a network of its own on its page.
-2. Upload the firmware and assign it on the relay's page, or let the relay follow the latest. Update the bridge first: the
-   remote relay's image says **Waiting for … to be updated first** until then.
-3. When **Fleet** says **Firmware waiting for a visit**, go there and switch the hotspot on. The relay looks for it every
-   20 seconds or so. The hotspot needs a route to Politburo's device listener, so a listener that only a site's own
-   network reaches needs a VPN on the phone that its hotspot shares, or a router brought along.
+2. Upload the firmware and assign it on the relay's page, or let the relay follow the latest. Update the bridge first:
+   the remote relay's image says **Waiting for … to be updated first** until then.
+3. When **Fleet** says **Firmware waiting for a visit**, go there and switch the hotspot on. The relay looks for it
+   every 20 seconds or so. The hotspot needs a route to Politburo's device listener, so a listener that only a site's
+   own network reaches needs a VPN on the phone that its hotspot shares, or a router brought along.
 4. Watch the relay's screen: connected, the download in percent, the restart, then **DONE**. It takes a minute or two.
    Displays then fetch theirs from the relay at their next check-ins, without the hotspot.
 
@@ -85,6 +87,27 @@ back to the old one. Its page shows the last visit.
    evidence that the panel applied the relay's current frame. **Prior evidence** under broker availability has
    no transition time. **Missing** on a display means its last check-in is past its confirmed interval plus
    maximum jitter. A display with no confirmed cadence shows an unknown deadline.
+
+## What the pages show
+
+- **Fleet** is the front page. It lists the relays by site, those without one last: **No site**, or **All relays** while
+  no site exists. Each site counts missing signs and relays with pending content or settings. Named relays come first in
+  hostname order, then the others by ID.
+- A relay's status older than three heartbeat intervals marks it **Missing**. A remote relay is offline with its bridge.
+- Expand **Display status** in Fleet, or open a relay, to see each display's check-in, power, settings and content.
+  Power says how long a display has run on battery, since when, and when its battery was last full.
+- **Relay delivery** on the relay's page shows published and accepted revisions of content, settings and the display
+  list, with the relay's reason if it refused one.
+- Relays that report their Wi-Fi address link to their own web page. The same places show where a relay connects from:
+  the source address of its HTTPS requests and, with `ipaddress = "%a"` in RMQTT's login callback, of its broker
+  connection. Behind NAT this is the site's public address.
+- **Firmware rollout** compares assigned and reported files by version and build, and flags invalid packages and
+  rollbacks. **Relay management** lists the uploads, newest first, with the number of relays using each. Unused files
+  can be deleted.
+- The pages update themselves while the tab is visible. Every ten seconds they read a change counter
+  (`GET /api/v1/changes`) and refetch themselves only when it moved, and once a minute for what changes with time. Open
+  sections stay open, and a form you are editing is left alone until you save or reset it.
+- A mistake in a form is marked at the field, and what you typed stays.
 
 ## Retire a sign or decommission a relay
 
