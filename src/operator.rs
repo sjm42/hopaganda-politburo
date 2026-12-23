@@ -22,6 +22,7 @@ use crate::{
     pages::{Chrome, FirmwarePage, FleetPage, ManagePage, ObservationRow, PairingGroup, PolicyError, RelayPage},
     storage::{
         Availability, COMMAND_TTL_MS, HOSTNAME_HELP, ImportChoices, MqttIdentity, PairingAttempt, Policy, field_error,
+        service_wifi,
     },
 };
 
@@ -42,6 +43,8 @@ pub fn routes() -> Router<Operator> {
         .route("/fleet", get(fleet))
         .route("/manage", get(index))
         .route("/manage/window", post(window))
+        .route("/manage/service-wifi", post(default_service_wifi))
+        .route("/manage/relays/{id}/service-wifi", post(relay_service_wifi))
         .route("/manage/enrollments/{id}", post(enrollment))
         .route(
             "/manage/relays/{id}",
@@ -73,7 +76,7 @@ async fn fleet(State(app): State<Operator>, headers: HeaderMap) -> Result<Html<S
 
 async fn index(State(app): State<Operator>, headers: HeaderMap) -> Result<Html<String>> {
     let checked = session(&app, &headers)?;
-    let (window, enrollments, relays, files, now) = app
+    let (window, enrollments, relays, files, service_wifi, now) = app
         .storage
         .call(|db| {
             Box::pin(async move {
@@ -83,6 +86,7 @@ async fn index(State(app): State<Operator>, headers: HeaderMap) -> Result<Html<S
                     enrollments,
                     db.relay_rows().await?,
                     db.firmware_list().await?,
+                    db.default_service_wifi().await?,
                     crate::storage::now_ms()?,
                 ))
             })
@@ -95,6 +99,7 @@ async fn index(State(app): State<Operator>, headers: HeaderMap) -> Result<Html<S
         enrollments,
         relays,
         files,
+        service_wifi,
         fingerprint: setup.fingerprint.clone(),
         enrollment_url: setup.enrollment_url.clone(),
     };
@@ -112,6 +117,49 @@ async fn window(State(app): State<Operator>, headers: HeaderMap, Form(form): For
         .call(|db| Box::pin(async move { db.open_enrollment() }))
         .await?;
     Ok(Redirect::to("/manage"))
+}
+
+#[derive(Deserialize)]
+struct ServiceForm {
+    csrf: String,
+    /// On a relay's page: whether it has a network of its own.
+    source: Option<String>,
+    ssid: String,
+    password: String,
+}
+
+async fn default_service_wifi(
+    State(app): State<Operator>,
+    headers: HeaderMap,
+    Form(form): Form<ServiceForm>,
+) -> Result<Redirect> {
+    verify(&app, &headers, &form.csrf)?;
+    let wifi = service_wifi(&form.ssid, &form.password)?;
+    app.storage
+        .call(move |db| Box::pin(db.set_default_service_wifi(wifi)))
+        .await?;
+    Ok(Redirect::to("/manage#service-wifi"))
+}
+
+async fn relay_service_wifi(
+    State(app): State<Operator>,
+    Path(id): Path<DeviceId>,
+    headers: HeaderMap,
+    Form(form): Form<ServiceForm>,
+) -> Result<Redirect> {
+    verify(&app, &headers, &form.csrf)?;
+    let own = if form.source.as_deref() == Some("own") {
+        let own = service_wifi(&form.ssid, &form.password)?;
+        Some(own.ok_or(Error::Invalid(
+            "Enter the relay's own Service Wi-Fi, or use the default.",
+        ))?)
+    } else {
+        None
+    };
+    app.storage
+        .call(move |db| Box::pin(db.set_service_wifi(id, own)))
+        .await?;
+    Ok(Redirect::to(&format!("/manage/relays/{id}#service-wifi")))
 }
 
 #[derive(Deserialize)]
@@ -182,7 +230,7 @@ async fn render_relay_with(
     issue: Option<(&str, &str)>,
     pair_name: &str,
 ) -> Result<Html<String>> {
-    let (mut policy, displays, files, mut status, delivery, entries, default_content, backups, sites, site_id) = app
+    let (mut policy, displays, files, status, delivery, entries, default_content, backups, sites, site_id) = app
         .storage
         .call(move |db| {
             Box::pin(async move {
@@ -216,9 +264,27 @@ async fn render_relay_with(
         .as_ref()
         .filter(|a| pairing_open || a.state == "enrolled" || now - a.updated_ms < RECENT_PAIRING_MS)
         .map(describe_pairing);
-    let pair_unavailable = pairing_unavailable(app, &status);
-    let no_personal = hopaganda_proto::managed::display_profiles(&policy.relay_settings.wifi).is_empty();
-    let rollout = crate::storage::firmware_rollout(&policy.relay_settings, &status, &files)?;
+    let (via, service, availability, observed) = app
+        .storage
+        .call(move |db| {
+            Box::pin(async move {
+                let availability = db.availability(id, &status).await?;
+                let service = db.service_access(id).await?;
+                Ok((db.relay_via(id).await?, service, availability, status))
+            })
+        })
+        .await?;
+    let mut status = observed;
+    let pair_unavailable = pairing_unavailable(app, &status, availability.as_ref());
+    let no_personal =
+        via.is_none() && hopaganda_proto::managed::display_profiles(&policy.relay_settings.wifi, None).is_empty();
+    let mut rollout = crate::storage::firmware_rollout(&policy.relay_settings, &status, &files)?;
+    let image = policy.relay_settings.relay_firmware;
+    if let Some(via) = &via
+        && app.storage.call(move |db| Box::pin(db.image_waits(id, image))).await?
+    {
+        rollout[0].waits_for = Some(via.name());
+    }
     let mut pair_error = None;
     let (policy_error, display_name_error) = match issue {
         Some((field, _)) if field.starts_with("display-name-") => {
@@ -268,7 +334,6 @@ async fn render_relay_with(
         rollout[1].file.as_ref(),
         u64::try_from(crate::storage::now_ms()?)?,
     )?;
-    let availability = Availability::from_observations(&status);
     let address = status
         .iter()
         .find(|row| row["topic"] == "status")
@@ -294,6 +359,8 @@ async fn render_relay_with(
         id,
         address,
         public_address,
+        via,
+        service,
         sites,
         site_id,
         content_entries: entries,
@@ -336,8 +403,12 @@ async fn render_relay_with(
 const RECENT_PAIRING_MS: i64 = 60 * 60_000;
 
 /// Why the relay page cannot offer pairing from Politburo now, if it cannot.
-fn pairing_unavailable(app: &Operator, status: &[serde_json::Value]) -> Option<&'static str> {
-    let online = Availability::from_observations(status).is_some_and(|a| a.payload == "online");
+fn pairing_unavailable(
+    app: &Operator,
+    status: &[serde_json::Value],
+    availability: Option<&Availability>,
+) -> Option<&'static str> {
+    let online = availability.is_some_and(Availability::online);
     let supported = status
         .iter()
         .find(|row| row["topic"] == "status")
@@ -414,8 +485,17 @@ async fn start_pairing(
     if !hopaganda_proto::settings::valid_hostname(&name) {
         return refuse("pair-name", HOSTNAME_HELP).await;
     }
-    let status = app.storage.call(move |db| Box::pin(db.observed_rows(id))).await?;
-    if let Some(reason) = pairing_unavailable(&app, &status) {
+    let (status, availability) = app
+        .storage
+        .call(move |db| {
+            Box::pin(async move {
+                let status = db.observed_rows(id).await?;
+                let availability = db.availability(id, &status).await?;
+                Ok((status, availability))
+            })
+        })
+        .await?;
+    if let Some(reason) = pairing_unavailable(&app, &status, availability.as_ref()) {
         return refuse("pair-code", reason).await;
     }
     let wanted = name.clone();
@@ -497,14 +577,15 @@ struct Settings {
     oled_timeout_s: String,
     heartbeat_s: String,
     telemetry_s: String,
-    wifi: String,
+    /// Absent, like the firmware, for a relay reached over LoRa.
+    wifi: Option<String>,
     display_defaults: String,
     admin_token: String,
     clear_admin: Option<String>,
     display_admin_token: String,
     clear_display_admin: Option<String>,
-    relay_firmware: String,
-    display_firmware: String,
+    relay_firmware: Option<String>,
+    display_firmware: Option<String>,
 }
 
 async fn settings(
@@ -546,8 +627,12 @@ async fn save_policy(app: &Operator, id: DeviceId, form: Settings) -> Result<()>
     let oled_timeout_s = seconds(&form.oled_timeout_s, "oled_timeout_s")?;
     let heartbeat_s = seconds(&form.heartbeat_s, "heartbeat_s")?;
     let telemetry_s = seconds(&form.telemetry_s, "telemetry_s")?;
-    let mut wifi: Vec<WifiProfile> =
-        serde_json::from_str(&form.wifi).map_err(|_| field_error("wifi", "Enter Wi-Fi profiles as a JSON list."))?;
+    let wifi: Option<Vec<WifiProfile>> = form
+        .wifi
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(|_| field_error("wifi", "Enter Wi-Fi profiles as a JSON list."))?;
     let mut defaults: DisplaySettings = serde_json::from_str(&form.display_defaults).map_err(|_| {
         field_error(
             "display_defaults",
@@ -561,6 +646,10 @@ async fn save_policy(app: &Operator, id: DeviceId, form: Settings) -> Result<()>
             Box::pin(async move {
                 let mut policy: Policy = db.relay_policy(id).await?;
                 let relay = &mut policy.relay_settings;
+                if wifi.is_none() && !relay.wifi_local {
+                    return Err(field_error("wifi", "Add at least one Wi-Fi profile."));
+                }
+                let mut wifi = wifi.unwrap_or_default();
                 for profile in &mut wifi {
                     if profile.password.is_empty()
                         && let Some(previous) = relay
@@ -598,8 +687,9 @@ async fn save_policy(app: &Operator, id: DeviceId, form: Settings) -> Result<()>
                 relay.heartbeat_s = heartbeat_s;
                 relay.telemetry_s = telemetry_s;
                 relay.wifi = wifi;
-                relay.relay_firmware = package(&form.relay_firmware, "relay", "relay_firmware")?;
-                relay.display_firmware = package(&form.display_firmware, "display", "display_firmware")?;
+                let files = [form.relay_firmware, form.display_firmware].map(Option::unwrap_or_default);
+                relay.relay_firmware = package(&files[0], "relay", "relay_firmware")?;
+                relay.display_firmware = package(&files[1], "display", "display_firmware")?;
                 relay.admin_token = admin.or_else(|| relay.admin_token.take().filter(|_| form.clear_admin.is_none()));
                 defaults.admin_token = display_admin.or_else(|| {
                     policy
@@ -610,8 +700,7 @@ async fn save_policy(app: &Operator, id: DeviceId, form: Settings) -> Result<()>
                 });
                 policy.display_defaults = defaults;
                 db.set_policy(id, policy).await?;
-                db.set_firmware_latest(id, [form.relay_firmware == "latest", form.display_firmware == "latest"])
-                    .await
+                db.set_firmware_latest(id, files.map(|file| file == "latest")).await
             })
         })
         .await

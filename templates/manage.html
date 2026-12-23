@@ -7,6 +7,7 @@
       <a href="#relays">Relays</a>
       <a href="#enrollment">Enrollment</a>
       <a href="#firmware">Firmware</a>
+      {% if self.service_wifi_shown() %}<a href="#service-wifi">Service Wi-Fi</a>{% endif %}
     </nav>
   </header>
 
@@ -26,7 +27,8 @@
             {% if let Some(running) = relay.running %}{{ running }}{% if let Some(build) = relay.running_build %} · build {{ build }}{% endif %}
             {% else %}{{ relay.firmware }}{% if let Some(build) = relay.build %} · build {{ build }}{% endif %} at enrollment{% endif %}
             {% if let Some(address) = relay.address %} · Local web interface <a href="http://{{ address }}/" target="_blank" rel="noopener noreferrer">{{ address }}</a>{% endif %}
-            {% if let Some(public) = relay.public.text() %} · Connects from {{ public }}{% endif %}</p>
+            {% if let Some(public) = relay.public.text() %} · Connects from {{ public }}{% endif %}
+            {% if let Some(via) = relay.via %} · Over LoRa through <a href="/manage/relays/{{ via.bridge }}">{{ via.name() }}</a>{% if !via.listed %}, no longer paired{% endif %}{% endif %}</p>
           {% if let Some(revoked) = relay.revoked %}
           <p>{{ revoked.reason }}</p>
           <p class="hint">{% if relay.kick_pending %}Broker disconnect pending{% else %}Broker disconnect confirmed{% endif %}</p>
@@ -166,4 +168,22 @@
     {% endif %}
     </div>
   </section>
+
+  {% if self.service_wifi_shown() %}
+  <section class="panel" id="service-wifi" aria-labelledby="service-wifi-title">
+    <h2 id="service-wifi-title">Service Wi-Fi</h2>
+    <p class="hint">Only for remote relays, which are reached over LoRa. Firmware is too large for that, so they fetch it
+      during a visit, over a network that you bring along, for example your phone's hotspot on 2.4 GHz. They look for it
+      while firmware is waiting. Their displays learn it too. A relay can have its own instead, on its page.</p>
+    <form class="stack spaced" method="post" action="/manage/service-wifi" autocomplete="off">
+      <input type="hidden" name="csrf" value="{{ chrome.csrf }}">
+      <div class="fields">
+        <label>Name (SSID) <input name="ssid" maxlength="32" value="{% if let Some(wifi) = service_wifi %}{{ wifi.ssid }}{% endif %}"></label>
+        <label>Password <input name="password" minlength="8" maxlength="63" value="{% if let Some(wifi) = service_wifi %}{{ wifi.password }}{% endif %}"></label>
+      </div>
+      <small>Leave both empty to remove it.</small>
+      <div class="actions"><button type="submit" class="primary">Save Service Wi-Fi</button></div>
+    </form>
+  </section>
+  {% endif %}
 {% endblock content %}

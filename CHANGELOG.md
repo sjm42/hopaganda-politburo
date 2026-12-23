@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.0.0 (2026-12-23)
+
+Relays and displays with earlier firmware go on working. Update Politburo before them.
+
+- The firmware rollout says when a relay must be flashed over USB before it can hold display firmware.
+- Display packages may be up to 5 MiB less 4 KiB and relay images up to 5 MiB, as in the relay's new flash layout.
+- Remote relays: a relay without a network, paired over LoRa with an enrolled one, is enrolled without further approval
+  and shown in Fleet as **Over LoRa through** that relay, its bridge. It has its own content, settings, displays and
+  pairing windows, starts with its local settings and, where it has none, the bridge's site and content. Its Wi-Fi
+  is set on the relay itself. Its backups come over LoRa. It is offline with its bridge. Revoke it on its
+  page to remove it; it comes back only after both relays are paired anew. Needs relay firmware with remote relays on both ends.
+- **Service Wi-Fi** for the firmware of remote relays, which is too large for LoRa. Set the name and password of a
+  network you bring along, such as your phone's hotspot on 2.4 GHz, under **Relay management**, or another one on a
+  relay's page. Assign firmware as for any relay: Fleet says **Firmware waiting for a visit** until the relay finds that
+  network and fetches it. Its displays learn the network too.
+- A remote relay's image waits until its bridge runs the same or a later version, because an older bridge may not
+  understand it.
+- Display packages for the E1002 are for the E1001 too.
+- Migration 010 adds the bridge to the relay table, 011 the Service Wi-Fi.
+
 ## 1.9.0 (2026-12-23)
 
 - A relay without a time zone of its own now gets the server's instead of UTC, from `TZ` or `/etc/localtime`. The relay

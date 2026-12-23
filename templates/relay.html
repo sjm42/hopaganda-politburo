@@ -11,12 +11,16 @@
           {% if let Some(address) = address %}Local web interface <a href="http://{{ address }}/" target="_blank" rel="noopener noreferrer">{{ address }}</a>{% endif %}
           {% if let Some(public) = public_address %}{% if address.is_some() %} · {% endif %}Connects from {{ public }}{% endif %}
         </p>{% endif %}
+        {% if let Some(via) = via %}<p class="hint">Remote relay over LoRa through
+          <a href="/manage/relays/{{ via.bridge }}">{{ via.name() }}</a>{% if !via.listed %}, which is no longer paired with it{% endif %}.
+          Its own Wi-Fi, if any, is set on the relay itself.</p>{% endif %}
       </div>
       <nav class="section-links" aria-label="On this page">
         <a href="#site">Site</a>
         <a href="#default-content">Default content</a>
         <a href="#delivery">Delivery</a>
         <a href="#policy">Policy</a>
+        {% if via.is_some() %}<a href="#service-wifi">Service Wi-Fi</a>{% endif %}
         <a href="#rollout">Firmware rollout</a>
         <a href="#pairings">Pairings</a>
         <a href="#display-status">Display status</a>
@@ -73,12 +77,13 @@
     <p>Broker availability
       {% if let Some(availability) = availability %}
         <strong>{{ availability.payload }}</strong> ·
-        {% if availability.prior %}prior evidence, time unknown
+        {% if let Some(reason) = availability.cut_off %}{{ reason }}
+        {% elif availability.prior %}prior evidence, time unknown
         {% else %}transition observed <time data-utc-ms="{{ availability.observed_ms|assigned_or("") }}">{{ availability.observed_ms|assigned_or("") }} UTC ms</time>{% endif %}
       {% else %}<strong>Unknown</strong>{% endif %}
     </p>
-    <p>Wi-Fi source <strong>{% if let Some(wifi) = delivery.wifi %}{{ crate::pages::wire(wifi) }}{% else %}Unknown{% endif %}</strong>
-      · SSID <strong>{{ delivery.ssid|assigned_or("Unknown") }}</strong></p>
+    {% if via.is_none() %}<p>Wi-Fi source <strong>{% if let Some(wifi) = delivery.wifi %}{{ crate::pages::wire(wifi) }}{% else %}Unknown{% endif %}</strong>
+      · SSID <strong>{{ delivery.ssid|assigned_or("Unknown") }}</strong></p>{% endif %}
     <div class="fields delivery-streams">
       {% for stream in delivery.streams %}
       <section class="delivery-stream" aria-label="{{ stream.label }} delivery">
@@ -113,6 +118,35 @@
   </p>
   {% if no_personal %}
   <p class="notice">Displays have no WPA-Personal profile to inherit for maintenance Wi-Fi.</p>
+  {% endif %}
+
+  {% if via.is_some() %}
+  <section class="panel" id="service-wifi" aria-labelledby="service-wifi-title">
+    <h2 id="service-wifi-title">Service Wi-Fi</h2>
+    <p class="hint">Firmware is too large for LoRa. Visit the relay with this network switched on, for example as a
+      phone's hotspot on 2.4 GHz, and the relay fetches what waits for it. Its screen shows the progress, and when you
+      can leave.</p>
+    <p data-live id="service-visit">
+      {% if rollout[0].waits_for_visit() || rollout[1].waits_for_visit() %}<strong>Firmware is waiting for a visit.</strong>
+      {% if service.used().is_none() %}Set a Service Wi-Fi first.{% endif %}{% endif %}
+      {% if let Some(visited) = service.visited_ms %}Last visit <time data-utc-ms="{{ visited }}">{{ visited }} UTC ms</time>.
+      {% else %}No visit yet.{% endif %}</p>
+    <form class="stack spaced" method="post" action="/manage/relays/{{ id }}/service-wifi" autocomplete="off">
+      <input type="hidden" name="csrf" value="{{ chrome.csrf }}">
+      <fieldset class="checks">
+        <legend>Network</legend>
+        <label class="check"><input type="radio" name="source" value="default"{% if service.own.is_none() %} checked{% endif %}>
+          <span>Use the default{% if let Some(wifi) = service.default %} · {{ wifi.ssid }}{% else %} · <a href="/manage#service-wifi">not set yet</a>{% endif %}</span></label>
+        <label class="check"><input type="radio" name="source" value="own"{% if service.own.is_some() %} checked{% endif %}>
+          <span>Own network</span></label>
+      </fieldset>
+      <div class="fields">
+        <label>Name (SSID) <input name="ssid" maxlength="32" value="{% if let Some(wifi) = service.own %}{{ wifi.ssid }}{% endif %}"></label>
+        <label>Password <input name="password" minlength="8" maxlength="63" value="{% if let Some(wifi) = service.own %}{{ wifi.password }}{% endif %}"></label>
+      </div>
+      <div class="actions"><button type="submit" class="primary">Save Service Wi-Fi</button></div>
+    </form>
+  </section>
   {% endif %}
 
   <section class="panel" data-live id="rollout" aria-labelledby="rollout-title">
@@ -151,8 +185,9 @@
         </div>
       </fieldset>
       <fieldset>
-        <legend>Wi-Fi and display defaults</legend>
+        <legend>{% if via.is_none() %}Wi-Fi and display defaults{% else %}Display defaults{% endif %}</legend>
         <div class="fields wide-fields">
+          {% if via.is_none() %}
           <div>
             <label>Wi-Fi profiles (JSON)
               <textarea id="policy-wifi" name="wifi"{{ self.invalid("wifi")|safe }} rows="8" spellcheck="false" aria-describedby="wifi-help">{{ wifi }}</textarea>
@@ -160,6 +195,7 @@
             <small id="wifi-help">Passwords are shown as saved. Every profile needs one: open networks are not supported. An empty password keeps the
               saved one for the same SSID and username.</small>
           </div>
+          {% endif %}
           <label>Display defaults (JSON)
             <textarea id="policy-display_defaults" name="display_defaults"{{ self.invalid("display_defaults")|safe }} rows="8" spellcheck="false">{{ defaults }}</textarea>
           </label>

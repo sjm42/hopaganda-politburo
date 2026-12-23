@@ -156,17 +156,18 @@ async fn authorize(State(app): State<Callbacks>, form: std::result::Result<Form<
     let Some((owner, suffix)) = mqtt::topic(&form.topic) else {
         return "deny";
     };
-    if relay != owner || !scope(&form.access, suffix) {
+    if !scope(&form.access, suffix) {
         return "deny";
     }
     // A collected candidate can open MQTT for enrollment. A surviving connection still goes through
     // this callback for operations, including publications after expiry or revocation.
-    let allowed = if suffix == "availability" && form.access == "2" {
+    // A bridge also has the topics of its remote relays.
+    let allowed = if relay == owner && suffix == "availability" && form.access == "2" {
         app.store
             .call(move |db| Box::pin(db.authenticate_mqtt(relay, None)))
             .await
     } else {
-        app.store.call(move |db| Box::pin(db.mqtt_active(relay))).await
+        app.store.call(move |db| Box::pin(db.speaks_for(relay, owner))).await
     };
     permission(allowed.unwrap_or(false))
 }
@@ -216,11 +217,16 @@ impl Management {
         })
     }
 
-    async fn disconnect(&self, request: Kick) -> bool {
-        let path = format!("http://{}/api/v1/clients/{}", self.endpoint, request.relay);
+    /// Disconnect `client` on account of a revoked relay: itself, or a remote relay it speaks for.
+    async fn disconnect(&self, request: Kick, client: DeviceId) -> bool {
+        let path = format!("http://{}/api/v1/clients/{client}", self.endpoint);
         let reply = self.client.delete(&path).bearer_auth(&self.token).send().await;
         if !reply.is_ok_and(|r| r.status().is_success() || r.status() == reqwest::StatusCode::NOT_FOUND) {
             return false;
+        }
+        if client != request.relay {
+            // It is welcome back, and may be already.
+            return true;
         }
         let status = self
             .client
@@ -249,8 +255,8 @@ impl Management {
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             interval.tick().await;
-            for request in store.call(|db| Box::pin(async move { db.kicks() })).await? {
-                if self.disconnect(request).await {
+            for (request, client) in store.call(|db| Box::pin(db.kicks())).await? {
+                if self.disconnect(request, client).await {
                     store
                         .call(move |db| Box::pin(async move { db.kicked(request) }))
                         .await?;

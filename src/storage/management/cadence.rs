@@ -37,7 +37,8 @@ pub(super) async fn confirm_cadence(
         return Ok(());
     };
     // These are the current assignment and the two independently reported broker and relay acceptance points.
-    // The fingerprint must match the complete, named BLE record before its intervals become evidence.
+    // The fingerprint must match the complete, named BLE record before its intervals become evidence. A relay reached
+    // over LoRa adds its own Wi-Fi to that record, so there its acceptance of the settings must do.
     let reported = first(
         tx,
         "SELECT payload FROM managed_reports WHERE relay_id=?1 AND topic='config/reported'",
@@ -67,7 +68,12 @@ pub(super) async fn confirm_cadence(
         // The archive was validated when issued. Its older time-zone or CA syntax does not change the BLE bytes.
         let config: RelayConfig = serde_json::from_slice(&row.get::<Vec<u8>>(0)?)?;
         let completed = config.display_record(name).completed();
-        if fingerprint(&completed.encode()?) != held.0 {
+        let shown = if config.relay_settings.wifi_local {
+            accepted.is_some_and(|revision| u64::try_from(revision) == Ok(config.revision))
+        } else {
+            fingerprint(&completed.encode()?) == held.0
+        };
+        if !shown {
             continue;
         }
         let (Some(battery_s), Some(usb_s), Some(jitter_s)) = (

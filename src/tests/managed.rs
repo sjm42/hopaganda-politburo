@@ -69,11 +69,11 @@ fn enrollment(relay: DeviceId, seed: u8) -> EnrollmentRequest {
     }
 }
 
-fn bearer(secret: &Secret) -> String {
+pub(super) fn bearer(secret: &Secret) -> String {
     format!("Bearer {}", secret.as_str())
 }
 
-async fn device_json(
+pub(super) async fn device_json(
     app: &Router,
     path: &str,
     secret: Option<&Secret>,
@@ -88,11 +88,11 @@ async fn device_json(
     request(app, "POST", &format!("/device/v1/{path}"), &headers, value).await
 }
 
-async fn value<T: DeserializeOwned + Validate>(response: Response) -> T {
+pub(super) async fn value<T: DeserializeOwned + Validate>(response: Response) -> T {
     managed::decode(&body(response).await).unwrap()
 }
 
-async fn device_error(response: Response, status: StatusCode, code: ErrorCode) {
+pub(super) async fn device_error(response: Response, status: StatusCode, code: ErrorCode) {
     assert_eq!(response.status(), status);
     assert_eq!(value::<ErrorReply>(response).await.error, code);
 }
@@ -195,7 +195,7 @@ pub(super) async fn confirm(api: &Router, credentials: &Credentials) -> Response
     .await
 }
 
-fn operator(store: &Storage) -> Router {
+pub(super) fn operator(store: &Storage) -> Router {
     http::operator(
         store.clone(),
         Auth::new(PHC.clone()).unwrap(),
@@ -225,7 +225,7 @@ async fn relay_management_gives_the_enrollment_url_to_the_operator() {
     assert!(html.contains("Device HTTPS certificate SHA-256"));
 }
 
-fn form_body(form: &[(&str, &str)]) -> String {
+pub(super) fn form_body(form: &[(&str, &str)]) -> String {
     let mut url = reqwest::Url::parse("http://127.0.0.1/").unwrap();
     url.query_pairs_mut().extend_pairs(form);
     url.query().unwrap().to_owned()
@@ -1028,13 +1028,13 @@ async fn backup_size_digest_identity_and_idempotence() {
     panic!("expected rate limit");
 }
 
-fn display_file(version: &str) -> Vec<u8> {
+pub(super) fn display_file(version: &str) -> Vec<u8> {
     let mut bytes = firmware::encode_header("E1002", firmware::DISPLAY_PROJECT, version, 400, &[7; 32], &[3]).unwrap();
     bytes.extend([1, 2, 3]);
     bytes
 }
 
-fn relay_file() -> Vec<u8> {
+pub(super) fn relay_file() -> Vec<u8> {
     let mut bytes = vec![0; firmware::APP_BUILD_END];
     bytes[0] = 0xe9;
     bytes[12] = 9;
@@ -1354,8 +1354,8 @@ async fn revoked_credentials_stay_denied_after_snapshot_restore() {
     );
     assert_eq!(mqtt_login(&callbacks, &credentials).await, "deny");
     assert!(super::next(&store).await.is_none());
-    let kicks = store.call(|db| Box::pin(async move { db.kicks() })).await.unwrap();
-    assert_eq!(kicks[0].relay, RELAY_A);
+    let kicks = store.call(|db| Box::pin(db.kicks())).await.unwrap();
+    assert_eq!((kicks[0].0.relay, kicks[0].1), (RELAY_A, RELAY_A));
     drop((api, gui, callbacks, store));
     owner.await.unwrap();
 
@@ -1385,18 +1385,12 @@ async fn revoked_credentials_stay_denied_after_snapshot_restore() {
     .await;
     let entries = store.call(|db| Box::pin(db.relay_rows())).await.unwrap();
     assert!(entries[0].revoked.is_some() && entries[0].kick_pending);
-    let kick = kicks[0];
+    let (kick, _) = kicks[0];
     store
         .call(move |db| Box::pin(async move { db.kicked(kick) }))
         .await
         .unwrap();
-    assert!(
-        store
-            .call(|db| Box::pin(async move { db.kicks() }))
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(store.call(|db| Box::pin(db.kicks())).await.unwrap().is_empty());
 }
 
 fn message(path: &str, bytes: Vec<u8>, retained: bool) -> Publish {
@@ -1544,7 +1538,12 @@ async fn despot_manages_sites_and_moves_relays_between_fleet_groups() {
     store
         .call(|db| {
             Box::pin(async move {
-                let kick = db.kicks()?.into_iter().find(|kick| kick.relay == RELAY_A).unwrap();
+                let (kick, _) = db
+                    .kicks()
+                    .await?
+                    .into_iter()
+                    .find(|(kick, _)| kick.relay == RELAY_A)
+                    .unwrap();
                 db.kicked(kick)
             })
         })
@@ -2010,6 +2009,24 @@ async fn display_status_preserves_application_and_checks_identity_and_revision()
         assert!(!check_in.contains("UTC ms"));
         assert!(!html.contains("1970-01-01T00:01:39Z"));
     }
+
+    // A relay with the old flash layout needs a visit, not another file.
+    relay.observed_ms = Some(70);
+    relay.relay_firmware = None;
+    relay.display_firmware = Some(managed::PackageStatus {
+        sha256: crate::files::fingerprint(&package.digest).unwrap(),
+        state: managed::PackageState::NoRoom,
+    });
+    assert!(
+        mqtt::ingest(&store, &message("status", managed::encode(&relay).unwrap(), true))
+            .await
+            .unwrap()
+    );
+    let path = format!("/manage/relays/{RELAY_A}");
+    let response = request(&gui, "GET", &path, &[("cookie", &cookie)], "").await;
+    let html = String::from_utf8(body(response).await).unwrap();
+    assert!(html.contains("Needs flashing over USB</span>"));
+    assert!(!html.contains("Assign another file"));
 }
 
 #[tokio::test]
@@ -2332,6 +2349,7 @@ async fn despot_pairs_a_display_by_code_and_its_submission_is_approved_once() {
         heap_min: None,
         psram_free: None,
         features: vec![FEATURE_REMOTE_PAIRING.into()],
+        link: None,
     };
     assert!(
         mqtt::ingest(&store, &message("status", managed::encode(&status).unwrap(), true))

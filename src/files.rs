@@ -43,21 +43,19 @@ pub fn firmware_build(bytes: &[u8]) -> Option<String> {
     Some(hex::encode(&build[..4]))
 }
 
+/// Orders versions by their dotted numbers.
+pub fn version_key(version: &str) -> Vec<u64> {
+    let number = |part: &str| {
+        let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
+        digits.parse().unwrap_or(0)
+    };
+    version.split('.').map(number).collect()
+}
+
 /// The file a policy following "latest" takes from `files`, newest upload first: the highest version of `kind`, the
 /// newest upload among equal versions. Versions compare by their dotted numbers.
 pub fn latest<'a>(files: &'a [Firmware], kind: &str) -> Option<&'a Firmware> {
-    let key = |file: &Firmware| -> Vec<u64> {
-        file.version
-            .split('.')
-            .map(|part| {
-                part.chars()
-                    .take_while(char::is_ascii_digit)
-                    .collect::<String>()
-                    .parse()
-                    .unwrap_or(0)
-            })
-            .collect()
-    };
+    let key = |file: &Firmware| version_key(&file.version);
     files
         .iter()
         .filter(|file| file.kind == kind)

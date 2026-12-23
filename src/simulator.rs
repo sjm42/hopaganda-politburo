@@ -176,7 +176,7 @@ impl Simulator {
 
     pub fn visit_all(&mut self) -> usize {
         let (input, revision) = self.relay.render_input();
-        let rendered = hopaganda_relay::render(&input, revision);
+        let rendered = hopaganda_relay::render(&input, revision, hopaganda_render::Profile::e1002());
         self.relay.set_rendering(input, rendered, 11);
         for display in &mut self.displays {
             display.visit(&mut self.relay);

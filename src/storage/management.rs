@@ -11,8 +11,9 @@ use hmac::{Hmac, KeyInit, Mac};
 use hopaganda_proto::{
     DeviceId,
     managed::{
-        self, ApprovedDisplay, Credentials, Decision, EnrollmentReply, EnrollmentRequest, Import, MqttAccess,
-        PairingRequest, RelayConfig, RelayDisplays, RelaySettings, RevisionCheck, RevisionReply, Secret, Standing,
+        self, ApprovedDisplay, Credentials, Decision, EnrollmentReply, EnrollmentRequest, FirmwarePackage, Import,
+        MqttAccess, PairingRequest, RelayConfig, RelayDisplays, RelaySettings, RevisionCheck, RevisionReply, Secret,
+        Standing,
     },
     settings::DisplaySettings,
 };
@@ -28,8 +29,10 @@ mod cadence;
 mod enrollment;
 mod pairing;
 mod policy;
+mod remotes;
 mod reports;
 mod revocation;
+mod service;
 mod sites;
 
 pub use artifacts::FirmwareEntry;
@@ -39,12 +42,14 @@ pub use enrollment::{Collection, ImportChoices, MqttIdentity, digest};
 pub use pairing::{COMMAND_TTL_MS, PairingAttempt};
 pub use policy::PendingPairing;
 pub use policy::{HOSTNAME_HELP, Policy, field_error};
+pub use remotes::Via;
 pub use reports::{
     Availability, ContentLabel, Delivery, DisplayRow, FleetGroup, Rollout, approved_display_status, firmware_rollout,
     version_build,
 };
 pub use revocation::Kick;
 pub use revocation::{Channel, RelayRow};
+pub use service::{ServiceAccess, service_wifi};
 pub use sites::Site;
 
 pub(super) use enrollment::Enrollments;

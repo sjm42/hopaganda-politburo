@@ -86,15 +86,22 @@ pub struct Availability {
     /// Retained evidence from before Politburo was listening, so the time is unknown.
     pub prior: bool,
     pub observed_ms: Option<i64>,
+    /// For a remote relay: why nothing is heard of it, whatever its bridge last said.
+    pub cut_off: Option<&'static str>,
 }
 
 impl Availability {
-    pub fn from_observations(observations: &[Value]) -> Option<Self> {
+    pub fn online(&self) -> bool {
+        self.payload == "online"
+    }
+
+    fn from_observations(observations: &[Value]) -> Option<Self> {
         let row = observations.iter().find(|row| row["topic"] == "availability")?;
         Some(Self {
             payload: row["payload"].as_str().unwrap_or_default().to_owned(),
             prior: row["prior"].as_bool().unwrap_or(false),
             observed_ms: row["observed_ms"].as_i64(),
+            cut_off: None,
         })
     }
 }
@@ -138,7 +145,7 @@ pub fn version_build(version: &str, build: Option<&str>) -> String {
 /// Why a display will not be offered `package`, when versions and builds side by side do not say it: another model, or
 /// another build of the version it runs, which relays never offer.
 fn firmware_note(package: &Firmware, model: &str, version: &str, build: Option<&str>) -> Option<&'static str> {
-    if package.model != model {
+    if !hopaganda_proto::firmware::fits(&package.model, model) {
         Some("The package is for another model.")
     } else if package.version == version
         && package.build.is_some()
@@ -197,6 +204,8 @@ pub struct Rollout {
     pub assigned_digest: Option<[String; 2]>,
     pub reported_digest: Option<[String; 2]>,
     pub matches_assignment: Option<bool>,
+    /// The bridge that has to be updated before this remote relay gets the image, by name.
+    pub waits_for: Option<String>,
 }
 
 /// A file digest in full and as its first twelve hex digits.
@@ -217,6 +226,14 @@ impl Rollout {
     /// Whether the relay refused or rolled back the assigned file, so the operator should assign another.
     pub fn needs_another_file(&self) -> bool {
         matches!(self.state().as_str(), "invalid" | "rolled_back")
+    }
+
+    /// Whether the relay needs a visit with the Service Wi-Fi to get the assigned file.
+    pub fn waits_for_visit(&self) -> bool {
+        self.reported
+            .is_some_and(|status| status.state == managed::PackageState::Waiting)
+            && self.matches_assignment == Some(true)
+            && self.waits_for.is_none()
     }
 }
 
@@ -258,6 +275,7 @@ fn rollout(policy: &RelaySettings, status: Option<&RelayStatus>, files: &[Firmwa
             assigned_digest: assigned.map(|package| digest_text(&package.sha256)),
             reported_digest: reported.map(|status| digest_text(&status.sha256)),
             matches_assignment: assigned.zip(reported).map(|(a, r)| a.sha256 == r.sha256),
+            waits_for: None,
         }
     })
 }
@@ -358,8 +376,12 @@ impl Database {
             let status: Option<RelayStatus> = reported(&observations, "status")?;
             let settings = self.relay_policy(relay.relay).await?.relay_settings;
             let heartbeat = settings.heartbeat_s;
+            let link = status.as_ref().and_then(|report| report.link.as_ref());
+            let report_interval = link.map_or(0, |link| link.interval_s);
             let freshness = status.as_ref().and_then(|report| report.observed_ms).map(|seen| {
-                if now.saturating_sub(seen) > u64::from(heartbeat) * 3_000 {
+                // A bridge asks its remote relays less often than they would report by themselves.
+                let interval = report_interval.max(heartbeat);
+                if now.saturating_sub(seen) > u64::from(interval) * 3_000 {
                     "Missing"
                 } else {
                     "Recent"
@@ -368,7 +390,12 @@ impl Database {
             let pairings = self.pairing_rows(relay.relay).await?;
             let pending = pairings.iter().filter(|pairing| pairing.decision == "pending").count();
             let delivery = self.delivery(relay.relay, &observations).await?;
-            let rollout = rollout(&settings, status.as_ref(), &files);
+            let mut rollout = rollout(&settings, status.as_ref(), &files);
+            if let Some(via) = &relay.via
+                && self.image_waits(relay.relay, settings.relay_firmware).await?
+            {
+                rollout[0].waits_for = Some(via.name());
+            }
             let displays = approved_display_status(
                 &pairings,
                 &observations,
@@ -392,7 +419,7 @@ impl Database {
                 content,
                 rollout,
                 delivery,
-                availability: Availability::from_observations(&observations),
+                availability: self.availability(relay.relay, &observations).await?,
                 relay,
                 status,
                 freshness,
@@ -410,6 +437,41 @@ impl Database {
             groups.push(FleetGroup::new(name.to_owned(), rows));
         }
         Ok(groups)
+    }
+
+    /// The relay's broker availability. A remote relay is offline with its bridge, whose last word on it stays on the
+    /// broker.
+    pub async fn availability(&self, relay: DeviceId, observations: &[Value]) -> Result<Option<Availability>> {
+        let mut availability = Availability::from_observations(observations);
+        let Some(via) = self.relay_via(relay).await? else {
+            return Ok(availability);
+        };
+        let Some(own) = &mut availability else {
+            return Ok(None);
+        };
+        own.cut_off = if !self.mqtt_active(relay).await? {
+            Some("Its bridge no longer reports it")
+        } else if !via.listed {
+            Some("No longer paired with its bridge")
+        } else if !self.mqtt_active(via.bridge).await? {
+            Some("Its bridge is revoked")
+        } else {
+            let bridge = first(
+                &self.connection,
+                "SELECT payload FROM managed_reports WHERE relay_id=?1 AND topic='availability'",
+                [via.bridge.to_string()],
+            )
+            .await?;
+            let online = match bridge {
+                Some(row) => row.get::<Vec<u8>>(0)? == b"online",
+                None => false,
+            };
+            (!online).then_some("Its bridge is offline")
+        };
+        if own.cut_off.is_some() {
+            own.payload = "offline".into();
+        }
+        Ok(availability)
     }
 
     pub async fn mqtt_active(&self, relay: DeviceId) -> Result<bool> {
@@ -432,6 +494,7 @@ impl Database {
             return Ok(false);
         }
         let id = relay.to_string();
+        let is_status = topic == "status";
         let tx = self.connection.unchecked_transaction().await?;
         let display_name = if let Some(display) = report.display {
             let Some(row) = first(
@@ -512,6 +575,9 @@ impl Database {
         )
         .await?;
         tx.commit().await?;
+        if is_status {
+            self.release_images(relay).await?;
+        }
         Ok(true)
     }
 
@@ -658,6 +724,7 @@ mod tests {
         assert_eq!(note("E1002", "1.4.0", Some("0a0b0c0d")), None);
         assert_eq!(note("E1002", "1.5.0", None), None);
         assert!(note("E1002", "1.5.0", Some("a7e6603f")).is_some_and(|n| n.contains("another build")));
+        assert_eq!(note("E1001", "1.5.0", None), None);
         assert!(note("E1003", "1.5.0", None).is_some_and(|n| n.contains("another model")));
     }
 }

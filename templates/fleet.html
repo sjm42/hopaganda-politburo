@@ -26,6 +26,7 @@
             <a href="/manage/relays/{{ row.relay.relay }}">{% if !row.relay.hostname.is_empty() %}{{ row.relay.hostname }} · {% endif %}<span class="device-id">{{ row.relay.relay }}</span></a>
             {% if let Some(address) = row.relay.address %}<small><a href="http://{{ address }}/" target="_blank" rel="noopener noreferrer">{{ address }}</a></small>{% endif %}
             {% if let Some(public) = row.relay.public.text() %}<small title="Where the relay connects to Politburo from">From {{ public }}</small>{% endif %}
+            {% if let Some(via) = row.relay.via %}<small>Over LoRa through <a href="/manage/relays/{{ via.bridge }}">{{ via.name() }}</a></small>{% endif %}
             {% if row.relay.revoked.is_some() %}<small>Revoked</small>
             {% elif row.relay.fenced %}<small>Publishing fenced</small>{% endif %}
           </th>
@@ -33,7 +34,8 @@
           <td>
             {% if let Some(availability) = row.availability %}
               <strong>{{ availability.payload }}</strong>
-              {% if availability.prior %}<small>Prior evidence · time unknown</small>
+              {% if let Some(reason) = availability.cut_off %}<small>{{ reason }}</small>
+              {% elif availability.prior %}<small>Prior evidence · time unknown</small>
               {% else %}
               <small>Since <time data-utc-ms="{{ availability.observed_ms|assigned_or("") }}">{{ availability.observed_ms|assigned_or("") }} UTC ms</time></small>
               {% endif %}
@@ -51,6 +53,7 @@
             {% else %}
               {{ row.relay.firmware }}<small>Build {{ row.relay.build|assigned_or("Unknown") }} at enrollment</small>
             {% endif %}
+            {% if row.rollout[0].waits_for_visit() || row.rollout[1].waits_for_visit() %}<small class="badge warn">Firmware waiting for a visit</small>{% endif %}
           </td>
           <td>
             {% if let Some(content) = row.content %}

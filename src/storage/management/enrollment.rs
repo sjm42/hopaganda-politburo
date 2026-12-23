@@ -152,7 +152,7 @@ pub fn digest(text: &str) -> [u8; 32] {
     Sha256::digest(text.as_bytes()).into()
 }
 
-fn random() -> Result<[u8; 32]> {
+pub(super) fn random() -> Result<[u8; 32]> {
     let mut random = [0; 32];
     getrandom::fill(&mut random).map_err(Error::Random)?;
     Ok(random)
@@ -187,6 +187,25 @@ impl MqttIdentity {
             },
         })
     }
+}
+
+/// Submit the displays a relay had before its enrollment, for the despot to decide on.
+pub(super) async fn import_displays(tx: &Connection, relay: &str, displays: &[managed::DisplayImport]) -> Result<()> {
+    for entry in displays {
+        tx.execute(
+            "INSERT INTO pairings (relay_id,display_id,model,firmware,build,name,decision)
+             VALUES (?1, ?2, ?3, ?4, NULL, ?5, 'pending') ON CONFLICT(relay_id,display_id) DO NOTHING",
+            params![
+                relay,
+                entry.display.to_string(),
+                entry.model.clone(),
+                entry.firmware.clone(),
+                entry.name.clone()
+            ],
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 pub enum Collection {
@@ -231,10 +250,12 @@ impl Database {
             return Err(Error::EnrollmentClosed);
         }
         let id = request.relay;
-        if self
-            .relay_epoch(id)
-            .await?
-            .is_some_and(|epoch| self.journal.permitted(id, epoch))
+        // A remote relay may get a connection of its own: the despot approves that, and it leaves its bridge.
+        if self.relay_via(id).await?.is_none()
+            && self
+                .relay_epoch(id)
+                .await?
+                .is_some_and(|epoch| self.journal.permitted(id, epoch))
         {
             return Err(Error::AlreadyActive);
         }
@@ -318,7 +339,7 @@ impl Database {
             config(
                 id,
                 &policy,
-                &self.server_zone,
+                &policy.relay_settings,
                 now,
                 now.max(1),
                 imported_displays.iter().map(|d| d.name.as_str()),
@@ -412,20 +433,7 @@ impl Database {
             ],
         )
         .await?;
-        for entry in &approval.imported_displays {
-            tx.execute(
-                "INSERT INTO pairings (relay_id,display_id,model,firmware,build,name,decision) VALUES (?1, ?2, ?3, ?4, NULL, ?5, 'pending')
-                 ON CONFLICT(relay_id,display_id) DO NOTHING",
-                params![
-                    relay.clone(),
-                    entry.display.to_string(),
-                    entry.model.clone(),
-                    entry.firmware.clone(),
-                    entry.name.clone()
-                ],
-            )
-            .await?;
-        }
+        import_displays(&tx, &relay, &approval.imported_displays).await?;
         if !policy.relay_settings.wifi.is_empty() {
             publish_config(&tx, id, policy, &self.server_zone, now).await?;
         }
@@ -453,7 +461,7 @@ impl Database {
         self.journal.check()?;
         let row = first(
             &self.connection,
-            "SELECT epoch, mqtt_hash FROM managed_relays WHERE relay_id=?1",
+            "SELECT epoch, mqtt_hash FROM managed_relays WHERE relay_id=?1 AND via_relay IS NULL",
             [relay.to_string()],
         )
         .await?;

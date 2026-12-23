@@ -4,14 +4,17 @@
 use std::net::Ipv4Addr;
 
 use askama::Template;
-use hopaganda_proto::{DeviceId, managed::RelaySettings};
+use hopaganda_proto::{
+    DeviceId,
+    managed::{RelaySettings, ServiceWifi},
+};
 use serde::Serialize;
 
 use crate::{
     files::Firmware,
     storage::{
         Availability, BackupRow, ContentEntry, ContentLabel, Delivery, DisplayRow, EnrollmentRow, FirmwareEntry,
-        FleetGroup, PendingPairing, RelayRow, Rollout, Site,
+        FleetGroup, PendingPairing, RelayRow, Rollout, ServiceAccess, Site, Via,
     },
 };
 
@@ -93,8 +96,17 @@ pub struct ManagePage {
     pub enrollments: Vec<EnrollmentRow>,
     pub relays: Vec<RelayRow>,
     pub files: Vec<FirmwareEntry>,
+    /// The Service Wi-Fi of remote relays without one of their own.
+    pub service_wifi: Option<ServiceWifi>,
     pub fingerprint: String,
     pub enrollment_url: Option<String>,
+}
+
+impl ManagePage {
+    /// Whether to show the Service Wi-Fi, which is for relays reached over LoRa.
+    fn service_wifi_shown(&self) -> bool {
+        self.service_wifi.is_some() || self.relays.iter().any(|relay| relay.via.is_some())
+    }
 }
 
 #[derive(Template)]
@@ -156,6 +168,9 @@ pub struct RelayPage {
     pub address: Option<Ipv4Addr>,
     /// Where the relay last reached Politburo from, usually its public address.
     pub public_address: Option<String>,
+    /// The bridge of a remote relay, which has its own Wi-Fi.
+    pub via: Option<Via>,
+    pub service: ServiceAccess,
     pub sites: Vec<Site>,
     pub site_id: Option<i64>,
     pub content_entries: Vec<ContentEntry>,

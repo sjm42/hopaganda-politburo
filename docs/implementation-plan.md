@@ -116,8 +116,8 @@ Stream archive and firmware bytes in their original formats. Ask lane A for shar
   import preview; approve with optional import of names, Wi-Fi profiles, token hashes, time zone, hostname, NTP
   server and OLED timeout; reject. Approve or reject pending displays and name them.
 - **Firmware store:** upload a display package (validate its `HGFW` header with `hopaganda_proto::firmware`) or a
-  relay image (validate the ESP-IDF app descriptor: project `hopaganda-relay`, chip, version), at most 8 MiB and
-  6 MiB. Keep each file once by SHA-256 on disk beside the database and its metadata in Turso. Assign per relay.
+  relay image (validate the ESP-IDF app descriptor: project `hopaganda-relay`, chip, version), at most 5 MiB less 4 KiB and
+  5 MiB. Keep each file once by SHA-256 on disk beside the database and its metadata in Turso. Assign per relay.
 - **Publish** `relay/R/config` and `relay/R/displays` through the existing outbox, each its own revision stream, from
   the central settings, display defaults, firmware assignment and approved list. Validate the record each display
   would receive (`RelayConfig::display_record`) before publishing. Warn when a relay's Wi-Fi gives its displays no

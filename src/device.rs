@@ -16,7 +16,10 @@ use axum::{
 };
 use hopaganda_proto::{
     DeviceId,
-    managed::{self, EnrollmentRequest, ErrorCode, ErrorReply, PairingReply, PairingRequest, RevisionCheck, Validate},
+    managed::{
+        self, EnrollmentRequest, ErrorCode, ErrorReply, PairingReply, PairingRequest, RemoteEnrollment, RemoteList,
+        RemotePairing, RevisionCheck, Validate,
+    },
 };
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -57,6 +60,10 @@ impl Api {
             .route("/enrollments/current/collect", post(collect))
             .route("/enrollments/current/confirm", post(confirm))
             .route("/displays/pending", post(pairing))
+            .route("/remotes", post(remotes))
+            .route("/remotes/enroll", post(enroll_remote))
+            .route("/remotes/displays/pending", post(remote_pairing))
+            .route("/remotes/{relay}/backup", put(remote_backup))
             .route("/backup", put(backup))
             .route("/firmware/{digest}", get(firmware))
             .route("/revisions", post(revisions))
@@ -215,7 +222,7 @@ async fn with_device<T: Send + 'static>(
     db: &mut Database,
     token: [u8; 32],
     peer: Option<IpAddr>,
-    action: impl AsyncFnOnce(&Database, DeviceId) -> Result<T>,
+    action: impl AsyncFnOnce(&mut Database, DeviceId) -> Result<T>,
 ) -> Result<T> {
     let relay = db.device_identity(token).await?.ok_or(Error::UnauthorizedDevice)?;
     if let Some(peer) = peer
@@ -280,6 +287,51 @@ async fn pairing(State(api): State<Api>, request: Request) -> DeviceResult<Respo
     wire(StatusCode::OK, &PairingReply { state })
 }
 
+async fn remotes(State(api): State<Api>, request: Request) -> DeviceResult<Response> {
+    let token = bearer(request.headers())?;
+    let peer = peer(&request);
+    let list: RemoteList = json(request).await?;
+    let reply = api
+        .store
+        .call(move |db| {
+            Box::pin(with_device(db, token, peer, async move |db, bridge| {
+                db.remote_list(bridge, list).await
+            }))
+        })
+        .await?;
+    wire(StatusCode::OK, &reply)
+}
+
+async fn enroll_remote(State(api): State<Api>, request: Request) -> DeviceResult<Response> {
+    let token = bearer(request.headers())?;
+    let peer = peer(&request);
+    let enrollment: RemoteEnrollment = json(request).await?;
+    let reply = api
+        .store
+        .call(move |db| {
+            Box::pin(with_device(db, token, peer, async move |db, bridge| {
+                db.enroll_remote(bridge, enrollment).await
+            }))
+        })
+        .await?;
+    wire(StatusCode::OK, &reply)
+}
+
+async fn remote_pairing(State(api): State<Api>, request: Request) -> DeviceResult<Response> {
+    let token = bearer(request.headers())?;
+    let peer = peer(&request);
+    let pairing: RemotePairing = json(request).await?;
+    let state = api
+        .store
+        .call(move |db| {
+            Box::pin(with_device(db, token, peer, async move |db, bridge| {
+                db.remote_pairing(bridge, pairing).await
+            }))
+        })
+        .await?;
+    wire(StatusCode::OK, &PairingReply { state })
+}
+
 async fn revisions(State(api): State<Api>, request: Request) -> DeviceResult<Response> {
     let token = bearer(request.headers())?;
     let peer = peer(&request);
@@ -296,6 +348,20 @@ async fn revisions(State(api): State<Api>, request: Request) -> DeviceResult<Res
 }
 
 async fn backup(State(api): State<Api>, request: Request) -> DeviceResult<StatusCode> {
+    store_backup(api, None, request).await
+}
+
+async fn remote_backup(
+    State(api): State<Api>,
+    Path(relay): Path<String>,
+    request: Request,
+) -> DeviceResult<StatusCode> {
+    let relay = relay.parse().map_err(|_| Error::NotFound)?;
+    store_backup(api, Some(relay), request).await
+}
+
+/// The backup of the relay that sends it, or of a remote one it is the bridge of.
+async fn store_backup(api: Api, remote: Option<DeviceId>, request: Request) -> DeviceResult<StatusCode> {
     let token = bearer(request.headers())?;
     let peer = peer(&request);
     let initial = api
@@ -310,12 +376,13 @@ async fn backup(State(api): State<Api>, request: Request) -> DeviceResult<Status
         .ok_or(Error::Invalid("missing Content-Digest"))?
         .to_owned();
     let bytes = bounded(request, managed::MAX_ARCHIVE_BYTES, "application/octet-stream").await?;
-    let metadata = files::archive_metadata(initial, &bytes, &header)?;
+    let metadata = files::archive_metadata(remote.unwrap_or(initial), &bytes, &header)?;
     let created = api
         .store
         .call(move |db| {
-            Box::pin(with_device(db, token, peer, async move |db, relay| {
-                db.write_backup(relay, metadata, bytes.to_vec()).await
+            Box::pin(with_device(db, token, peer, async move |db, relay| match remote {
+                None => db.write_backup(relay, metadata, bytes.to_vec()).await,
+                Some(remote) => db.remote_backup(relay, remote, metadata, bytes.to_vec()).await,
             }))
         })
         .await?;
@@ -330,9 +397,16 @@ async fn firmware(State(api): State<Api>, Path(path): Path<String>, request: Req
     let (file, size) = api
         .store
         .call(move |db| {
-            Box::pin(with_device(db, token, peer, async move |db, relay| {
-                db.firmware_for(relay, digest).await
-            }))
+            Box::pin(async move {
+                // A remote relay is on somebody's phone here, not on its own network.
+                if let Some(remote) = db.download_identity(token).await? {
+                    return db.firmware_for(remote, digest).await;
+                }
+                with_device(db, token, peer, async move |db, relay| {
+                    db.firmware_for(relay, digest).await
+                })
+                .await
+            })
         })
         .await?;
     let range = match headers.get(header::RANGE) {

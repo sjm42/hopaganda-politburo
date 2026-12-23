@@ -90,6 +90,22 @@ publishing for a relay whose reported mark is ahead of Politburo's clock.
   reached or the person on site has no Politburo login. A request approves one display, only on its own relay,
   only while its window may be open or, for a display the relay reported enrolling, within a day.
 
+## Remote relays over LoRa (D13)
+
+- **D13.** A relay paired over LoRa with an enrolled one is enrolled without the despot's approval. The despot trusted
+  the bridge, and pairing takes the admin tokens of both relays. The remote relay gets no credentials, as the bridge
+  has to speak for it anyway. A relay the despot removed must not slip back in, so a pairing carries a mark derived
+  from its key, and the relay stays out until the mark changes. The relay keeps its own Wi-Fi, so those
+  passwords do not travel over LoRa. LoRa is never a fallback for a relay's own connection.
+- **D14.** Firmware for remote relays travels over a Service Wi-Fi that somebody brings along, not over LoRa: an image
+  would take hours of airtime. The relay looks for that network only while firmware waits. The assignment, with the
+  file's digest, comes over the authenticated LoRa link, so the network need not be trusted, and the relay's download
+  token opens its own firmware files only. Everything else stays on LoRa during a visit. One default network serves all
+  remote relays, because whoever visits brings the same phone; a relay can have its own.
+- **D15.** The bridge is updated first. A bridge understands the LoRa packets of its own and earlier versions; a remote
+  relay is not expected to understand an older bridge. Politburo holds a remote relay's image back until its bridge
+  runs that version.
+
 ## Relay replacement from backup
 
 A backup restored on new hardware gives a functionally identical relay:

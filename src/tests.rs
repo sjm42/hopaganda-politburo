@@ -28,6 +28,7 @@ mod broker;
 mod https;
 #[path = "tests/managed.rs"]
 mod managed;
+mod remotes;
 
 const RELAY_A: DeviceId = DeviceId([0, 0x11, 0x22, 0x33, 0x44, 0x55]);
 const RELAY_B: DeviceId = DeviceId([0, 0x11, 0x22, 0x33, 0x44, 0x56]);

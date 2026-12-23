@@ -30,6 +30,9 @@ relays without a site last: **No site**, or **All relays** while no site exists.
 address link to their local web interface from Fleet, Relay management and the relay page. The same places show
 where each relay connects from: the source address of its device HTTPS requests and, with `ipaddress = "%a"` in
 RMQTT's login callback, of its broker connection. Behind NAT this is the site's public address.
+A relay reached over LoRa shows the relay it is reached through, its bridge, and is offline with it. It is
+[enrolled along with its bridge](docs/operator.md#remote-relays-over-lora). Its backups come over LoRa, and it fetches
+its firmware during a visit, over a [Service Wi-Fi](docs/operator.md#firmware-for-a-remote-relay) such as a phone's hotspot.
 Expand approved displays in **Fleet**, or open a relay, to see check-in, power, settings adoption and content evidence.
 Check-in deadlines use the last confirmed settings and maximum jitter. After removing a sign over BLE, retire it on
 the relay page to stop counting it as missing.

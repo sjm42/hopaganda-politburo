@@ -16,6 +16,43 @@ devices and change assignments. The example site is North Gallery, with an Entra
 5. Create **North Gallery** under **Sites** if needed, then select it under **Site** on the relay page and
    save. Use **No site** to remove a relay from a site. A site must be empty before you can delete it.
 
+## Remote relays over LoRa
+
+A relay for a place without a network is paired over LoRa with one that has it, its bridge. That is done on the two
+relays, with their admin tokens. Once the bridge is enrolled, the remote relay appears in **Fleet** by itself, marked
+**Over LoRa through** the bridge. There is nothing to approve but its displays.
+
+- Assign its content, settings, site and displays on its own page as for any relay. It starts with the settings it had,
+  and with the bridge's site and content if it had none here.
+- Its Wi-Fi profiles, if it has any, are set on the relay itself.
+- Its backups arrive over LoRa, about 15 minutes after the last change.
+- Changes take seconds, longer over a weak link. Its status is as old as the bridge's checks, every 5 minutes by
+  default.
+- While the bridge is offline or revoked, the remote relay counts as offline and shows its last content.
+- To remove it, use **Revoke access** on its page. It keeps its last content and does not come back until both relays
+  are paired anew with another key. If the pairing merely ends at the bridge, Fleet says **No longer paired with its
+  bridge**.
+
+[What the relays do](https://github.com/sjm42/hopaganda-proto/blob/master/docs/enrollment.md#remote-relays-over-lora)
+
+### Firmware for a remote relay
+
+Firmware is too large for LoRa. A remote relay with Wi-Fi of its own fetches it over that. One without takes a visit:
+
+1. Under **Relay management › Service Wi-Fi**, once, enter the name and password of a network you can bring along, such
+   as your phone's hotspot. It must be on 2.4 GHz; on an iPhone turn on *Maximise Compatibility*. The password is
+   visible there, as displays and relays get it too. A relay can have a network of its own on its page.
+2. Upload the firmware and assign it on the relay's page, or let the relay follow the latest. Update the bridge first: the
+   remote relay's image says **Waiting for … to be updated first** until then.
+3. When **Fleet** says **Firmware waiting for a visit**, go there and switch the hotspot on. The relay looks for it every
+   20 seconds or so. The hotspot needs a route to Politburo's device listener, so a listener that only a site's own
+   network reaches needs a VPN on the phone that its hotspot shares, or a router brought along.
+4. Watch the relay's screen: connected, the download in percent, the restart, then **DONE**. It takes a minute or two.
+   Displays then fetch theirs from the relay at their next check-ins, without the hotspot.
+
+The relay restarts into its new image and keeps it only if it reaches its bridge within 30 minutes; otherwise it goes
+back to the old one. Its page shows the last visit.
+
 ## Pair and name the Entrance sign
 
 1. Press green on the new sign and read the six-digit code it shows. Someone on site can read it to you.

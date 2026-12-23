@@ -739,12 +739,7 @@ async fn rmqtt_managed_callbacks_and_kick() {
                 _ => {}
             }
         }
-        while !store
-            .call(|db| Box::pin(async move { db.kicks() }))
-            .await
-            .unwrap()
-            .is_empty()
-        {
+        while !store.call(|db| Box::pin(db.kicks())).await.unwrap().is_empty() {
             sleep(Duration::from_millis(50)).await;
         }
     })

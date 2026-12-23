@@ -293,6 +293,10 @@ a:hover {
   flex: 0 1 345px;
 }
 
+.spaced {
+  margin-top: 1rem;
+}
+
 fieldset {
   min-width: 0;
   margin: 0;
@@ -326,7 +330,7 @@ button,
   font: inherit;
 }
 
-input:not([type="checkbox"], [type="hidden"]),
+input:not([type="checkbox"], [type="radio"], [type="hidden"]),
 select,
 textarea {
   display: block;

@@ -143,6 +143,8 @@ pub struct RelayRow {
     pub address: Option<std::net::Ipv4Addr>,
     /// Where the relay last reached Politburo from.
     pub public: PublicAddress,
+    /// The bridge of a remote relay.
+    pub via: Option<super::remotes::Via>,
     pub fenced: bool,
     pub epoch: i64,
     pub revoked: Option<Revocation>,
@@ -176,18 +178,20 @@ impl Database {
         Ok(())
     }
 
-    pub fn kicks(&self) -> Result<Vec<Kick>> {
+    /// Revoked relays still to be disconnected, each with the relay whose connection that takes: for a remote relay its
+    /// bridge, which connects again and learns of the removal.
+    pub async fn kicks(&self) -> Result<Vec<(Kick, DeviceId)>> {
         self.journal.check()?;
-        Ok(self
-            .journal
-            .revoked
-            .values()
-            .filter(|(_, done)| !done)
-            .map(|(r, _)| Kick {
-                relay: r.relay,
-                epoch: r.epoch,
-            })
-            .collect())
+        let mut kicks = Vec::new();
+        for (record, _) in self.journal.revoked.values().filter(|(_, done)| !done) {
+            let via = self.relay_via(record.relay).await?;
+            let kick = Kick {
+                relay: record.relay,
+                epoch: record.epoch,
+            };
+            kicks.push((kick, via.map_or(record.relay, |via| via.bridge)));
+        }
+        Ok(kicks)
     }
 
     pub fn kicked(&mut self, kick: Kick) -> Result<()> {
@@ -242,7 +246,7 @@ impl Database {
             .connection
             .query(
                 "SELECT m.relay_id, m.model, m.firmware, m.fenced, m.epoch, m.build, m.site_id, r.payload, m.settings,
-                 m.https_address, m.mqtt_address
+                 m.https_address, m.mqtt_address, m.via_relay, m.via_listed
                  FROM managed_relays m LEFT JOIN managed_reports r ON r.relay_id=m.relay_id AND r.topic='status'",
                 (),
             )
@@ -259,9 +263,18 @@ impl Database {
                 .as_str()
                 .unwrap_or_default()
                 .to_owned();
+            let via = match row.get::<Option<String>>(11)? {
+                Some(bridge) => Some(super::remotes::Via {
+                    bridge: bridge.parse()?,
+                    hostname: String::new(),
+                    listed: row.get::<i64>(12)? != 0,
+                }),
+                None => None,
+            };
             entries.push(RelayRow {
                 relay: id,
                 hostname,
+                via,
                 public: PublicAddress {
                     https: row.get(9)?,
                     mqtt: row.get(10)?,
@@ -278,6 +291,10 @@ impl Database {
                 revoked: revoked.map(|(r, _)| r.clone()),
                 kick_pending: revoked.is_some_and(|(_, done)| !done),
             });
+        }
+        let names: HashMap<_, _> = entries.iter().map(|row| (row.relay, row.hostname.clone())).collect();
+        for via in entries.iter_mut().filter_map(|row| row.via.as_mut()) {
+            via.hostname = names.get(&via.bridge).cloned().unwrap_or_default();
         }
         // Named relays first, by hostname regardless of case, then the rest by ID.
         entries.sort_by_cached_key(|row| (row.hostname.is_empty(), row.hostname.to_lowercase(), row.relay.0));

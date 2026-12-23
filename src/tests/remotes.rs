@@ -1,0 +1,623 @@
+//! Relays reached over LoRa through an enrolled one.
+use axum::{Router, http::StatusCode, response::Response};
+use hopaganda_proto::{
+    DeviceId,
+    managed::{
+        self, Decision, DisplayStatus, ErrorCode, Import, PairingMark, PairingReply, PairingRequest, RelayConfig,
+        RelayDisplays, RelayStatus, RemoteDetails, RemoteEnrollment, RemoteLink, RemoteList, RemotePairing,
+        RemoteReply, RemoteState,
+    },
+};
+use rumqttc::{Publish, QoS};
+use serde_json::json;
+use tempfile::{TempDir, tempdir};
+
+use super::{
+    RELAY_A, RELAY_B, body,
+    managed::{broker_access, callback, device_error, device_json, enrolled, form_body, mqtt_login, operator, value},
+    request, session,
+};
+use crate::{
+    broker::{self, CentralAccount},
+    device::Api,
+    mqtt,
+    storage::Storage,
+};
+
+const DISPLAY: DeviceId = DeviceId([0x02, 0x11, 0x22, 0x33, 0x44, 0x57]);
+
+/// Politburo with relay A enrolled, for relay B behind it.
+struct Site {
+    store: Storage,
+    api: Router,
+    callbacks: Router,
+    gui: Router,
+    cookie: (String, String),
+    bridge: managed::Credentials,
+    _state: TempDir,
+}
+
+fn link(relay: DeviceId, mark: u8) -> RemoteLink {
+    RemoteLink {
+        relay,
+        pairing: PairingMark([mark; 8]),
+    }
+}
+
+fn details() -> RemoteDetails {
+    RemoteDetails {
+        model: "Wio-LR2021".into(),
+        firmware: "1.9.0".into(),
+        build: Some("0a0b0c0d".into()),
+        import: Import {
+            hostname: "pier".into(),
+            time_zone: "EET-2EEST,M3.5.0/3,M10.5.0/4".into(),
+            oled_timeout_s: Some(45),
+            ..Import::default()
+        },
+    }
+}
+
+impl Site {
+    async fn new() -> Self {
+        let state = tempdir().unwrap();
+        let (store, _) = Storage::open(state.path(), false).await.unwrap();
+        let broker = broker_access();
+        let api = Api::new(store.clone(), broker.clone()).router();
+        let bridge = enrolled(&store, &api, &broker, RELAY_A, 71).await;
+        let callbacks = broker::callbacks(store.clone(), CentralAccount::new("politburo", "central", "fictional"));
+        let gui = operator(&store);
+        let cookie = session(&gui).await;
+        Self {
+            store,
+            api,
+            callbacks,
+            gui,
+            cookie,
+            bridge,
+            _state: state,
+        }
+    }
+
+    async fn post(&self, path: &str, body: &(impl managed::Validate + serde::Serialize)) -> Response {
+        device_json(&self.api, path, Some(&self.bridge.device_token), body).await
+    }
+
+    async fn list(&self, remotes: &[RemoteLink]) -> Vec<RemoteState> {
+        let list = RemoteList {
+            remotes: remotes.to_vec(),
+        };
+        states(self.post("remotes", &list).await).await
+    }
+
+    async fn enroll(&self, link: RemoteLink) -> Response {
+        let details = details();
+        self.post("remotes/enroll", &RemoteEnrollment { link, details }).await
+    }
+
+    async fn submit(&self, relay: DeviceId) -> Response {
+        let pairing = PairingRequest {
+            display: DISPLAY,
+            model: "E1002".into(),
+            firmware: "1.5.2".into(),
+            build: None,
+            name: "quay".into(),
+            request: None,
+        };
+        self.post("remotes/displays/pending", &RemotePairing { relay, pairing })
+            .await
+    }
+
+    async fn acl(&self, client: DeviceId, access: &str, topic: String) -> bool {
+        let client = client.to_string();
+        let form = [
+            ("username", &*client),
+            ("clientid", &*client),
+            ("access", access),
+            ("topic", &*format!("hopaganda/v1/relay/{topic}")),
+        ];
+        callback(&self.callbacks, "/mqtt/acl", &form).await == "allow"
+    }
+
+    async fn page(&self, path: &str) -> String {
+        let response = request(&self.gui, "GET", path, &[("cookie", &self.cookie.0)], "").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        String::from_utf8(body(response).await).unwrap()
+    }
+
+    async fn submit_form(&self, path: &str, form: &[(&str, &str)]) -> Response {
+        let form = [&[("csrf", self.cookie.1.as_str())], form].concat();
+        let headers = [
+            ("cookie", self.cookie.0.as_str()),
+            ("content-type", "application/x-www-form-urlencoded"),
+            ("accept", "application/json"),
+        ];
+        request(&self.gui, "POST", path, &headers, form_body(&form)).await
+    }
+
+    async fn report(&self, relay: DeviceId, topic: &str, payload: Vec<u8>, retained: bool) -> bool {
+        let topic = format!("hopaganda/v1/relay/{relay}/{topic}");
+        let mut message = Publish::new(topic, QoS::AtLeastOnce, payload);
+        message.retain = retained;
+        mqtt::ingest(&self.store, &message).await.unwrap()
+    }
+
+    /// Everything waiting to be published for `relay`, by stream, and acknowledge it.
+    async fn published(&self, relay: DeviceId) -> Vec<(String, Vec<u8>)> {
+        let mut all = Vec::new();
+        while let Some(next) = super::next(&self.store).await {
+            if next.relay == relay.to_string() {
+                all.push((next.stream.clone(), next.payload.clone()));
+            }
+            let (relay, stream, generation) = (next.relay, next.stream, next.generation);
+            self.store
+                .call(move |db| Box::pin(db.ack_stream(relay, stream, generation)))
+                .await
+                .unwrap();
+        }
+        all
+    }
+
+    async fn revoke(&self, relay: DeviceId) {
+        self.store
+            .call(move |db| Box::pin(async move { db.revoke(relay, &relay.to_string(), "test".into()).await }))
+            .await
+            .unwrap();
+    }
+
+    async fn kicks(&self) -> Vec<DeviceId> {
+        let kicks = self.store.call(|db| Box::pin(db.kicks())).await.unwrap();
+        for (kick, _) in kicks.clone() {
+            self.store
+                .call(move |db| Box::pin(async move { db.kicked(kick) }))
+                .await
+                .unwrap();
+        }
+        kicks.into_iter().map(|(_, client)| client).collect()
+    }
+}
+
+async fn states(response: Response) -> Vec<RemoteState> {
+    assert_eq!(response.status(), StatusCode::OK);
+    let reply: RemoteReply = value(response).await;
+    reply.remotes.into_iter().map(|remote| remote.state).collect()
+}
+
+fn stream<T: managed::Validate + serde::de::DeserializeOwned>(all: &[(String, Vec<u8>)], stream: &str) -> T {
+    managed::decode(&all.iter().rfind(|(name, _)| name == stream).unwrap().1).unwrap()
+}
+
+#[tokio::test]
+async fn an_enrolled_bridge_enrolls_its_remote_relay() {
+    let site = Site::new().await;
+    let content = super::create(&site.store, "Harbour hours", "Fictional hours").await;
+    super::assign(&site.store, RELAY_A, content.id).await;
+    let pairing = link(RELAY_B, 1);
+    assert_eq!(site.list(&[pairing]).await, [RemoteState::Unknown]);
+    device_error(site.submit(RELAY_B).await, StatusCode::NOT_FOUND, ErrorCode::NotFound).await;
+    let set = |relay: DeviceId| format!("{relay}/set");
+    assert!(!site.acl(RELAY_A, "1", set(RELAY_B)).await);
+
+    site.published(RELAY_A).await;
+    assert_eq!(states(site.enroll(pairing).await).await, [RemoteState::Enrolled]);
+    // Its own settings, without Wi-Fi or firmware, and the bridge's content.
+    let all = site.published(RELAY_B).await;
+    let config: RelayConfig = stream(&all, "config");
+    let settings = &config.relay_settings;
+    assert_eq!((settings.hostname.as_str(), settings.oled_timeout_s), ("pier", 45));
+    assert!(settings.wifi_local && settings.wifi.is_empty() && settings.relay_firmware.is_none());
+    assert_eq!(stream::<RelayDisplays>(&all, "displays").displays, []);
+    assert!(all.iter().any(|(stream, _)| stream == "set"));
+    // Again is the same, and changes nothing.
+    assert_eq!(states(site.enroll(pairing).await).await, [RemoteState::Enrolled]);
+    assert_eq!(site.list(&[pairing]).await, [RemoteState::Enrolled]);
+    assert!(site.published(RELAY_B).await.is_empty());
+
+    // The bridge has its topics, and only with their usual directions. Nobody signs in as the remote relay.
+    for (access, suffix, allowed) in [
+        ("1", "set", true),
+        ("1", "command", true),
+        ("2", "status", true),
+        ("2", "availability", true),
+        ("2", "config/reported", true),
+        ("2", "set", false),
+        ("1", "status", false),
+    ] {
+        assert_eq!(site.acl(RELAY_A, access, format!("{RELAY_B}/{suffix}")).await, allowed);
+        assert!(!site.acl(RELAY_B, access, format!("{RELAY_B}/{suffix}")).await);
+        assert!(!site.acl(RELAY_B, access, format!("{RELAY_A}/{suffix}")).await);
+    }
+    assert!(site.acl(RELAY_A, "1", set(RELAY_A)).await);
+
+    // Its displays are decided on as usual.
+    let reply: PairingReply = value(site.submit(RELAY_B).await).await;
+    assert_eq!(reply.state, Decision::Pending);
+    let path = format!("/manage/relays/{RELAY_B}");
+    let form = [("name", "quay"), ("decision", "approve")];
+    let approved = site.submit_form(&format!("{path}/displays/{DISPLAY}"), &form).await;
+    assert_eq!(approved.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        value::<PairingReply>(site.submit(RELAY_B).await).await.state,
+        Decision::Approved
+    );
+    let displays: RelayDisplays = stream(&site.published(RELAY_B).await, "displays");
+    assert_eq!(displays.displays[0].display, DISPLAY);
+
+    // A pairing that is gone takes the topics away. When it is back nothing else has changed.
+    assert!(site.list(&[]).await.is_empty());
+    assert!(!site.acl(RELAY_A, "1", set(RELAY_B)).await);
+    device_error(site.submit(RELAY_B).await, StatusCode::NOT_FOUND, ErrorCode::NotFound).await;
+    assert_eq!(site.list(&[link(RELAY_B, 2)]).await, [RemoteState::Enrolled]);
+    assert!(site.acl(RELAY_A, "1", set(RELAY_B)).await);
+    assert!(site.published(RELAY_B).await.is_empty());
+    // No relay is its own bridge.
+    let own = RemoteList {
+        remotes: vec![link(RELAY_A, 1)],
+    };
+    device_error(
+        site.post("remotes", &own).await,
+        StatusCode::BAD_REQUEST,
+        ErrorCode::Invalid,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_removed_remote_relay_stays_out_until_it_is_paired_again() {
+    let site = Site::new().await;
+    let pairing = link(RELAY_B, 1);
+    site.enroll(pairing).await;
+    site.revoke(RELAY_B).await;
+    assert!(!site.acl(RELAY_A, "2", format!("{RELAY_B}/status")).await);
+    // Paired again too early: the bridge's old session has to end first.
+    device_error(
+        site.enroll(link(RELAY_B, 2)).await,
+        StatusCode::SERVICE_UNAVAILABLE,
+        ErrorCode::Unavailable,
+    )
+    .await;
+    assert_eq!(site.kicks().await, [RELAY_A]);
+    assert_eq!(site.list(&[pairing]).await, [RemoteState::Removed]);
+    assert_eq!(states(site.enroll(pairing).await).await, [RemoteState::Removed]);
+    assert_eq!(site.list(&[link(RELAY_B, 2)]).await, [RemoteState::Unknown]);
+    assert_eq!(
+        states(site.enroll(link(RELAY_B, 2)).await).await,
+        [RemoteState::Enrolled]
+    );
+    assert!(site.acl(RELAY_A, "2", format!("{RELAY_B}/status")).await);
+
+    // Without its bridge the relay is out of reach, but stays enrolled.
+    site.revoke(RELAY_A).await;
+    assert!(!site.acl(RELAY_A, "2", format!("{RELAY_B}/status")).await);
+    let list = RemoteList::default();
+    device_error(
+        site.post("remotes", &list).await,
+        StatusCode::UNAUTHORIZED,
+        ErrorCode::Unauthorized,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_relay_has_one_way_to_politburo() {
+    let site = Site::new().await;
+    let broker = broker_access();
+    // Enrolled by itself, it is not the bridge's.
+    let own = enrolled(&site.store, &site.api, &broker, RELAY_B, 72).await;
+    let pairing = link(RELAY_B, 1);
+    assert_eq!(site.list(&[pairing]).await, [RemoteState::Elsewhere]);
+    assert_eq!(states(site.enroll(pairing).await).await, [RemoteState::Elsewhere]);
+    assert!(!site.acl(RELAY_A, "1", format!("{RELAY_B}/set")).await);
+    assert_eq!(mqtt_login(&site.callbacks, &own).await, "allow");
+
+    // Another bridge gets a remote relay only once the first has let go of it.
+    const THIRD: DeviceId = DeviceId([0x02, 0x11, 0x22, 0x33, 0x44, 0x77]);
+    site.enroll(link(THIRD, 1)).await;
+    let other = async |mark| {
+        let list = RemoteList {
+            remotes: vec![link(THIRD, mark)],
+        };
+        states(device_json(&site.api, "remotes", Some(&own.device_token), &list).await).await
+    };
+    assert_eq!(other(2).await, [RemoteState::Elsewhere]);
+    site.list(&[]).await;
+    assert_eq!(other(2).await, [RemoteState::Enrolled]);
+    assert_eq!(site.list(&[link(THIRD, 1)]).await, [RemoteState::Elsewhere]);
+    assert!(site.acl(RELAY_B, "1", format!("{THIRD}/set")).await);
+    assert!(!site.acl(RELAY_A, "1", format!("{THIRD}/set")).await);
+
+    // The despot may give a remote relay a connection of its own. It leaves its bridge then.
+    let own = enrolled(&site.store, &site.api, &broker, THIRD, 73).await;
+    assert_eq!(mqtt_login(&site.callbacks, &own).await, "allow");
+    assert!(site.acl(THIRD, "1", format!("{THIRD}/set")).await);
+    assert!(!site.acl(RELAY_B, "1", format!("{THIRD}/set")).await);
+    assert_eq!(other(2).await, [RemoteState::Elsewhere]);
+}
+
+#[tokio::test]
+async fn pages_show_a_remote_relay_with_its_bridge() {
+    let site = Site::new().await;
+    site.enroll(link(RELAY_B, 1)).await;
+    let path = format!("/manage/relays/{RELAY_B}");
+    let through = format!(r#"through <a href="/manage/relays/{RELAY_A}">{RELAY_A}</a>"#);
+    assert!(site.page("/fleet").await.contains(&format!("Over LoRa {through}")));
+    assert!(site.page("/manage").await.contains(&format!("Over LoRa {through}")));
+    let page = site.page(&path).await;
+    assert!(page.contains("Remote relay over LoRa"));
+    let bridge = site.page(&format!("/manage/relays/{RELAY_A}")).await;
+    // Each has what the other lacks, and firmware and backups like any relay.
+    let (own, other) = (r#"name="wifi""#, r#"id="service-wifi""#);
+    assert!(!page.contains(own) && bridge.contains(own));
+    assert!(page.contains(other) && !bridge.contains(other));
+    for both in [r#"name="relay_firmware""#, r#"id="rollout""#, r#"id="backups""#] {
+        assert!(page.contains(both) && bridge.contains(both), "{both}");
+    }
+
+    // The form works without Wi-Fi and firmware, which other relays need.
+    site.published(RELAY_B).await;
+    let form = [
+        ("time_zone", "Europe/Helsinki"),
+        ("hostname", "breakwater"),
+        ("ntp", ""),
+        ("oled_timeout_s", "60"),
+        ("heartbeat_s", "60"),
+        ("telemetry_s", "300"),
+        (
+            "display_defaults",
+            r#"{"checkin_usb_s":600,"checkin_battery_s":1800,"checkin_jitter_s":0}"#,
+        ),
+        ("admin_token", ""),
+        ("display_admin_token", ""),
+    ];
+    assert_eq!(site.submit_form(&path, &form).await.status(), StatusCode::SEE_OTHER);
+    let config: RelayConfig = stream(&site.published(RELAY_B).await, "config");
+    assert_eq!(config.relay_settings.hostname, "breakwater");
+    assert!(config.relay_settings.wifi_local);
+    let refused = site.submit_form(&format!("/manage/relays/{RELAY_A}"), &form).await;
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // It is online only with its bridge.
+    assert!(site.report(RELAY_B, "availability", b"online".into(), false).await);
+    assert!(site.page("/fleet").await.contains("Its bridge is offline"));
+    assert!(site.report(RELAY_A, "availability", b"online".into(), false).await);
+    assert!(!site.page("/fleet").await.contains("Its bridge is offline"));
+    let now = u64::try_from(crate::storage::now_ms().unwrap()).unwrap();
+    let mut status = json!({"v":1,"relay":RELAY_B,"observed_ms":now - 600_000,"mode":"managed","model":"Wio-LR2021",
+        "firmware":"1.9.0","uptime_s":60,"displays":1,
+        "link":{"bridge":RELAY_A,"rssi_dbm":-97,"snr_quarters":10,"interval_s":60}});
+    let report = async |status: &serde_json::Value| {
+        let status: RelayStatus = serde_json::from_value(status.clone()).unwrap();
+        assert!(
+            site.report(RELAY_B, "status", managed::encode(&status).unwrap(), true)
+                .await
+        );
+    };
+    report(&status).await;
+    assert!(site.page("/fleet").await.contains(">Missing</small>"));
+    // Asked every five minutes, ten minutes without a report are nothing unusual.
+    status["observed_ms"] = json!(now - 590_000);
+    status["link"]["interval_s"] = json!(300);
+    report(&status).await;
+    assert!(!site.page("/fleet").await.contains(">Missing</small>"));
+
+    // The relay adds its own Wi-Fi to what displays get, so their settings cannot be compared with these. That it
+    // took them has to do for their deadline.
+    site.submit(RELAY_B).await;
+    let form = [("name", "quay"), ("decision", "approve")];
+    site.submit_form(&format!("{path}/displays/{DISPLAY}"), &form).await;
+    let held = "5a".repeat(32);
+    let mut display = json!({"v":1,"relay":RELAY_B,"display":DISPLAY,"observed_ms":now - 300_000,"model":"E1002",
+        "firmware":"1.5.2","power":"external","content":{},
+        "settings":{"held":held,"offered":held,"managed":true}});
+    let mut show = async |ago: u64| {
+        display["observed_ms"] = json!(now - ago);
+        let status: DisplayStatus = serde_json::from_value(display.clone()).unwrap();
+        let payload = managed::encode(&status).unwrap();
+        assert!(
+            site.report(RELAY_B, &format!("display/{DISPLAY}/status"), payload, true)
+                .await
+        );
+        site.page("/fleet").await.contains("Missing signs <strong>1</strong>")
+    };
+    assert!(!show(900_000).await);
+    let accepted = json!({"v":1,"relay":RELAY_B,"observed_ms":now,"settings":{"revision":config.revision},
+        "displays":{},"wifi":"central"});
+    let accepted: managed::ConfigReported = serde_json::from_value(accepted).unwrap();
+    assert!(
+        site.report(RELAY_B, "config/reported", managed::encode(&accepted).unwrap(), true)
+            .await
+    );
+    assert!(show(899_000).await);
+    assert!(!show(300_000).await);
+
+    site.list(&[]).await;
+    assert!(site.page("/fleet").await.contains("No longer paired with its bridge"));
+    site.revoke(RELAY_B).await;
+    assert!(site.page("/fleet").await.contains("Its bridge no longer reports it"));
+}
+
+#[tokio::test]
+async fn a_remote_relays_image_waits_until_its_bridge_is_updated() {
+    let site = Site::new().await;
+    site.enroll(link(RELAY_B, 1)).await;
+    let report = async |firmware: &str, observed_ms: u64| {
+        let status = json!({"v":1,"relay":RELAY_A,"observed_ms":observed_ms,"mode":"managed","model":"Wio-LR2021",
+            "firmware":firmware,"uptime_s":60,"displays":1});
+        let status: RelayStatus = serde_json::from_value(status).unwrap();
+        assert!(
+            site.report(RELAY_A, "status", managed::encode(&status).unwrap(), true)
+                .await
+        );
+    };
+    report("2.0.3", 1).await;
+    site.published(RELAY_B).await;
+    let assign = async |version: &[u8; 5]| {
+        let mut image = super::managed::relay_file();
+        image[48..53].copy_from_slice(version);
+        site.store
+            .call(move |db| {
+                Box::pin(async move {
+                    let image = db.store_firmware(image).await?;
+                    let image = crate::files::package(&image.digest, image.size)?;
+                    for relay in [RELAY_A, RELAY_B] {
+                        let mut policy = db.relay_policy(relay).await?;
+                        policy.relay_settings.relay_firmware = Some(image);
+                        db.set_policy(relay, policy).await?;
+                    }
+                    Ok(image)
+                })
+            })
+            .await
+            .unwrap()
+    };
+    let image = async |relay| {
+        let all = site.published(relay).await;
+        stream::<RelayConfig>(&all, "config").relay_settings.relay_firmware
+    };
+    // The bridge runs this version already.
+    let same = assign(b"2.0.3").await;
+    assert_eq!(image(RELAY_B).await, Some(same));
+
+    // It does not run this one. It gets the image itself, and the remote relay the rest of its settings.
+    let newer = assign(b"2.1.0").await;
+    assert_eq!(image(RELAY_B).await, None);
+    assign(b"2.1.0").await;
+    let path = format!("/manage/relays/{RELAY_B}");
+    let waits = format!("Waiting for {RELAY_A} to be updated first");
+    for page in ["/fleet", &*path] {
+        assert_eq!(site.page(page).await.matches(&waits).count(), 1, "{page}");
+    }
+    report("2.0.3", 2).await;
+    assert!(site.published(RELAY_B).await.is_empty());
+    report("2.1.0", 3).await;
+    assert_eq!(image(RELAY_B).await, Some(newer));
+    assert!(!site.page("/fleet").await.contains("to be updated first"));
+    // Only once.
+    report("2.1.0", 4).await;
+    assert!(site.published(RELAY_B).await.is_empty());
+}
+
+#[tokio::test]
+async fn remote_relays_fetch_firmware_over_the_service_wifi() {
+    let site = Site::new().await;
+    site.enroll(link(RELAY_B, 1)).await;
+    let config = async || stream::<RelayConfig>(&site.published(RELAY_B).await, "config").relay_settings;
+    assert!(site.page("/manage").await.contains(r#"id="service-wifi""#));
+    let first = config().await.downloads.unwrap();
+    assert_eq!(first.wifi, None);
+    // One default for all of them, or a network of its own.
+    let wifi = |downloads: Option<managed::Downloads>| downloads.unwrap().wifi.unwrap().ssid;
+    let path = format!("/manage/relays/{RELAY_B}/service-wifi");
+    let default = [("ssid", "Field phone"), ("password", "fictional hotspot")];
+    let own = [
+        ("source", "own"),
+        ("ssid", "Pier phone"),
+        ("password", "another hotspot"),
+    ];
+    let back = [
+        ("source", "default"),
+        ("ssid", "Pier phone"),
+        ("password", "another hotspot"),
+    ];
+    for (path, form, expected) in [
+        ("/manage/service-wifi", &default[..], "Field phone"),
+        (&path, &own, "Pier phone"),
+        (&path, &back, "Field phone"),
+    ] {
+        assert_eq!(site.submit_form(path, form).await.status(), StatusCode::SEE_OTHER);
+        let settings = config().await;
+        assert_eq!(settings.downloads.as_ref().unwrap().token, first.token);
+        assert_eq!(wifi(settings.downloads), expected);
+    }
+    // The bridge has a network, and never hears of this one.
+    site.published(RELAY_A).await;
+    for form in [
+        [("ssid", "Field phone"), ("password", "short")],
+        [("ssid", ""), ("password", "fictional")],
+    ] {
+        let refused = site.submit_form("/manage/service-wifi", &form).await;
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    }
+    let missing = format!("/manage/relays/{RELAY_A}/service-wifi");
+    assert_eq!(site.submit_form(&missing, &own).await.status(), StatusCode::NOT_FOUND);
+    assert!(site.published(RELAY_A).await.is_empty());
+
+    let file = super::managed::display_file("1.5.2");
+    let digest = site
+        .store
+        .call(move |db| {
+            Box::pin(async move {
+                let file = db.store_firmware(file).await?;
+                let mut policy = db.relay_policy(RELAY_B).await?;
+                policy.relay_settings.display_firmware = Some(crate::files::package(&file.digest, file.size)?);
+                db.set_policy(RELAY_B, policy).await?;
+                Ok(file.digest)
+            })
+        })
+        .await
+        .unwrap();
+    let package = config().await.display_firmware.unwrap();
+    let now = crate::storage::now_ms().unwrap();
+    let status = json!({"v":1,"relay":RELAY_B,"observed_ms":now,"mode":"managed","model":"Wio-LR2021","firmware":"2.0.0",
+        "uptime_s":60,"displays":1,"display_firmware":{"sha256":package.sha256,"state":"waiting"}});
+    let status: RelayStatus = serde_json::from_value(status).unwrap();
+    assert!(
+        site.report(RELAY_B, "status", managed::encode(&status).unwrap(), true)
+            .await
+    );
+    let page = format!("/manage/relays/{RELAY_B}");
+    assert!(site.page("/fleet").await.contains("Firmware waiting for a visit"));
+    assert!(site.page(&page).await.contains("No visit yet."));
+
+    // Its token opens its firmware files and nothing else.
+    let bearer = format!("Bearer {}", first.token.as_str());
+    let get = async |path: String| {
+        let headers = [("authorization", bearer.as_str())];
+        request(&site.api, "GET", &path, &headers, "").await.status()
+    };
+    assert_eq!(get(format!("/device/v1/firmware/{digest}")).await, StatusCode::OK);
+    assert_eq!(
+        get(format!("/device/v1/firmware/{}", "0".repeat(64))).await,
+        StatusCode::NOT_FOUND
+    );
+    let list = RemoteList { remotes: Vec::new() };
+    let other = device_json(&site.api, "remotes", Some(&first.token), &list).await;
+    assert_eq!(other.status(), StatusCode::UNAUTHORIZED);
+    assert!(site.page(&page).await.contains("Last visit"));
+    site.revoke(RELAY_B).await;
+    assert_eq!(
+        get(format!("/device/v1/firmware/{digest}")).await,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn a_bridge_brings_the_backups_of_its_remote_relays() {
+    let site = Site::new().await;
+    site.enroll(link(RELAY_B, 1)).await;
+    let put = async |relay: DeviceId, device: DeviceId| {
+        let archive = json!({"state":{"device":device,"firmware":"2.0.0","schema":1}}).to_string();
+        let digest = {
+            use base64::Engine;
+            use sha2::Digest;
+            base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(&archive))
+        };
+        let bearer = format!("Bearer {}", site.bridge.device_token.as_str());
+        let digest = format!("sha-256=:{digest}:");
+        let headers = [
+            ("authorization", bearer.as_str()),
+            ("content-type", "application/octet-stream"),
+            ("content-digest", digest.as_str()),
+        ];
+        let path = format!("/device/v1/remotes/{relay}/backup");
+        request(&site.api, "PUT", &path, &headers, archive).await.status()
+    };
+    assert_eq!(put(RELAY_B, RELAY_B).await, StatusCode::CREATED);
+    assert_eq!(put(RELAY_B, RELAY_B).await, StatusCode::OK);
+    assert_eq!(put(RELAY_B, RELAY_A).await, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(put(RELAY_A, RELAY_A).await, StatusCode::NOT_FOUND);
+    let page = site.page(&format!("/manage/relays/{RELAY_B}")).await;
+    assert!(page.contains("Download archive"));
+    site.list(&[]).await;
+    assert_eq!(put(RELAY_B, RELAY_B).await, StatusCode::NOT_FOUND);
+}

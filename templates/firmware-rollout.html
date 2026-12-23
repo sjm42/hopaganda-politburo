@@ -9,12 +9,17 @@
         {% else %}Unknown file{% endif %}
         <small>File <code title="{{ digest[0] }}">{{ digest[1] }}</code></small>
         {% else %}None{% endif %}
+        {% if let Some(bridge) = item.waits_for %}<small>Waiting for {{ bridge }} to be updated first</small>{% endif %}
       </dd>
       <dt>Reported</dt>
       <dd>{% if let Some(digest) = item.reported_digest %}
         {% let state = item.state() %}
         {% if state == "rolled_back" %}<span class="badge danger">Rolled back</span>
         {% elif state == "invalid" %}<span class="badge danger">Invalid</span>
+        {% elif state == "waiting" %}<span class="badge warn">Waiting for a visit</span>
+        {% elif state == "no_room" %}<span class="badge danger">Needs flashing over USB</span>
+          <small>This relay's flash has the layout from before 2.0.0, without a place for display firmware.
+            Its displays keep the firmware they have.</small>
         {% else %}<span class="badge kind">{{ state }}</span>{% endif %}
         <small>{% if let Some(file) = item.reported_file %}{{ file.version }}{% if let Some(build) = file.build %} · build {{ build }}{% endif %} · {% endif %}File
           <code title="{{ digest[0] }}">{{ digest[1] }}</code></small>

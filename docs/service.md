@@ -192,6 +192,19 @@ is uploaded on `/manage`, validated as an HGFW display package or an ESP32-S3 re
 relay policy. A relay may download only file digests named by its current or previous issued config. The
 download supports a single HTTP byte range.
 
+A bridge lists its [remote
+relays](https://github.com/sjm42/hopaganda-proto/blob/master/docs/device-api.md#remote-relays) and enrolls them on the
+strength of its own enrollment. `managed_relays` holds the bridge, the pairing mark and whether the bridge still lists
+the relay. A remote relay's credential digests are random, so nobody can sign in as it. The broker's permission
+callback grants an active bridge the topics of its active, listed remote relays at each operation. Revoking a remote
+relay disconnects its bridge once, which connects again and learns of the removal.
+
+The bridge uploads a remote relay's backups under that relay's ID. A remote relay fetches firmware itself, over its own
+Wi-Fi or the Service Wi-Fi, with a token that Politburo makes for it and puts in its config. The token opens the firmware
+route alone, for the files that relay's config names, and works while its enrollment does. Its use is noted as the last
+visit. The table `service_wifi` holds the default network, and `managed_relays` a relay's own. Both are secrets in the
+database and its snapshots, like the relays' Wi-Fi profiles.
+
 A revision check fences publication when the relay has accepted a revision above the last issued on any stream.
 The fence survives restart. Review the relay's state before clearing the fence on its operator page. Revocation
 denies the device token and broker credentials immediately after the journal is synced. Politburo retries the

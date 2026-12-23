@@ -265,7 +265,7 @@ pub(super) async fn approve_claimed(
             !name.is_empty()
                 && valid_hostname(name)
                 && !taken.contains(&name.to_ascii_lowercase())
-                && config(relay, &current, "", 1, 1, std::iter::once(*name)).is_ok()
+                && config(relay, &current, &current.relay_settings, 1, 1, std::iter::once(*name)).is_ok()
         })
         .unwrap_or_default();
     conn.execute(
