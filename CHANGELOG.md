@@ -1,12 +1,19 @@
 # Changelog
 
-## Unreleased
+## 1.9.0 (2026-12-23)
 
+- A relay without a time zone of its own now gets the server's instead of UTC, from `TZ` or `/etc/localtime`. The relay
+  page names it. At its start Politburo sends relays left blank a new config if that zone is another than they have, so
+  their displays change to local time after this update. Type `UTC` for a relay that is to stay on UTC. Restart
+  Politburo after changing the server's zone.
+- Pages show times in the server's zone with the offset, such as `14:05:09 UTC+2`, and UTC on hovering.
+- Fixed the time zone field in Firefox: typing a city such as `Helsinki` now suggests its zone.
 - Fleet, Relay management and the relay page show where each relay connects from, beside its local web interface
   link: the source address of its device HTTPS requests and of its broker login, both direct connections, so behind
   NAT the site's public address. When the two differ, both are shown by channel. Politburo stores each address when
   it changes (migration 009). The broker address needs `ipaddress = "%a"` in RMQTT's `http_auth_req.params`; the
   Debian runbook and bench guide include it, and Politburo accepts logins without it.
+- Dependency updates, among them `base64` 0.23.
 
 ## 1.8.1 (2026-12-21)
 

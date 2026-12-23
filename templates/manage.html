@@ -142,7 +142,7 @@
           {% if file.assigned > 0 %}<span class="badge on">In use by {{ file.assigned }} {% if file.assigned == 1 %}relay{% else %}relays{% endif %}</span>{% endif %}
         </div>
         <p class="hint">
-          Uploaded {% if let Some(uploaded) = file.uploaded %}<time datetime="{{ uploaded.datetime }}">{{ uploaded.utc }}</time>
+          Uploaded {% if let Some(uploaded) = file.uploaded %}<time datetime="{{ uploaded.datetime }}" data-utc-ms="{{ uploaded.utc_ms }}">{{ uploaded.utc }}</time>
           · {{ uploaded.age }}{% else %}at an unknown time{% endif %} · {{ file.file.size }} bytes
           {% if file.latest > 0 %} · {{ file.latest }} following latest{% endif %}
         </p>

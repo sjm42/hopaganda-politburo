@@ -133,9 +133,9 @@
         <legend>Settings</legend>
         <div class="fields">
           <div>
-            <label>Time zone <input id="policy-time_zone" name="time_zone" list="zones" placeholder="UTC" maxlength="64" spellcheck="false" aria-describedby="time-zone-help" data-zone-hint="time-zone-names"{{ self.invalid("time_zone")|safe }} value="{{ settings.time_zone }}"></label>
+            <label>Time zone <input id="policy-time_zone" name="time_zone" list="zones" placeholder="{{ crate::zone::server().label() }}" maxlength="64" spellcheck="false" aria-describedby="time-zone-help" data-zone-hint="time-zone-names" data-zone-default="{{ crate::zone::server().rule }}"{{ self.invalid("time_zone")|safe }} value="{{ settings.time_zone }}"></label>
             <datalist id="zones" data-zones></datalist>
-            <small id="time-zone-help"><span id="time-zone-names"></span>Pick or type a zone such as Europe/Helsinki, or enter a POSIX rule. Blank is UTC.</small>
+            <small id="time-zone-help"><span id="time-zone-names"></span>Pick or type a zone such as Europe/Helsinki, or enter a POSIX rule. Blank is the server's zone, {{ crate::zone::server().label() }}.</small>
           </div>
           <label>Hostname <input id="policy-hostname" name="hostname" data-device-name maxlength="{{ max_hostname_bytes }}" title="{{ hostname_help }}"{{ self.invalid("hostname")|safe }} value="{{ settings.hostname }}"></label>
           <label>NTP server <input id="policy-ntp" name="ntp"{{ self.invalid("ntp")|safe }} value="{{ settings.ntp }}"></label>

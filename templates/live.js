@@ -9,17 +9,38 @@
 const POLL_MS = 10000;
 const FALLBACK_MS = 60000;
 
+// Times are shown in the server's zone, and in UTC if the browser does not know that.
+const zoned = (() => {
+  const options = {
+    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+    hourCycle: "h23", timeZoneName: "shortOffset",
+  };
+  try {
+    return new Intl.DateTimeFormat("en-GB", { ...options, timeZone: document.documentElement.dataset.zone || "UTC" });
+  } catch {
+    return new Intl.DateTimeFormat("en-GB", { ...options, timeZone: "UTC" });
+  }
+})();
+
+/** The date, and the time with its offset, such as "14:05:09 UTC+2". */
+function local(date) {
+  const part = Object.fromEntries(zoned.formatToParts(date).map(({ type, value }) => [type, value]));
+  const offset = part.timeZoneName.replace("GMT", "UTC");
+  return [`${part.year}-${part.month}-${part.day}`, `${part.hour}:${part.minute}:${part.second} ${offset}`];
+}
+
 function formatTimes(root) {
   for (const time of root.querySelectorAll("time[data-utc-ms]")) {
     const date = new Date(Number(time.dataset.utcMs));
     if (!Number.isFinite(date.getTime())) continue;
     time.dateTime = date.toISOString();
+    time.title = `${date.toISOString().slice(0, 19).replace("T", " ")} UTC`;
     // Whole seconds; in status tables the date and the time go on separate lines to keep columns narrow.
-    const [day, clock] = date.toISOString().slice(0, 19).split("T");
+    const [day, clock] = local(date);
     if (time.closest(".status-table")) {
-      time.replaceChildren(day, document.createElement("br"), `${clock} UTC`);
+      time.replaceChildren(day, document.createElement("br"), clock);
     } else {
-      time.textContent = `${day} ${clock} UTC`;
+      time.textContent = `${day} ${clock}`;
     }
   }
 }

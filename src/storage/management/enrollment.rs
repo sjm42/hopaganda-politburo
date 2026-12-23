@@ -318,6 +318,7 @@ impl Database {
             config(
                 id,
                 &policy,
+                &self.server_zone,
                 now,
                 now.max(1),
                 imported_displays.iter().map(|d| d.name.as_str()),
@@ -426,7 +427,7 @@ impl Database {
             .await?;
         }
         if !policy.relay_settings.wifi.is_empty() {
-            publish_config(&tx, id, policy, now).await?;
+            publish_config(&tx, id, policy, &self.server_zone, now).await?;
         }
         publish_displays(&tx, id, now).await?;
         audit(&tx, "despot", "relay-enrolled", &relay, None, now).await?;

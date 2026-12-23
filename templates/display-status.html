@@ -14,7 +14,7 @@
       <dl class="display-readings">
         <dt>Last check-in</dt>
         <dd>{% if let Some(check_in) = sign.last_check_in %}
-          <time datetime="{{ check_in.datetime }}">{{ check_in.utc }}</time> · {{ check_in.age }}
+          <time datetime="{{ check_in.datetime }}" data-utc-ms="{{ check_in.utc_ms }}">{{ check_in.utc }}</time> · {{ check_in.age }}
           {% else %}Unknown{% endif %}</dd>
         <dt>Check-in deadline</dt><dd>
           {% if let Some(deadline_ms) = sign.deadline_ms %}

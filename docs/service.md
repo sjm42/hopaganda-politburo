@@ -202,7 +202,7 @@ broker management call until it confirms the session is offline. Preserve the jo
 
 Use an independent settings revision per relay. Politburo publishes the relay's operational settings and one display
 policy that it will send over BLE:
-- relay: time zone, reporting intervals, infrastructure Wi-Fi profiles and admin token hash;
+- relay: time zone (blank is the server's), reporting intervals, infrastructure Wi-Fi profiles and admin token hash;
 - displays: power mode, battery and USB check-in intervals, jitter, refresh policy and admin token hash.
 
 Displays always inherit their relay's Wi-Fi profiles. Displays support WPA-Personal only, so Enterprise profiles

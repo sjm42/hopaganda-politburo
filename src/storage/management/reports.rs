@@ -153,6 +153,7 @@ fn firmware_note(package: &Firmware, model: &str, version: &str, build: Option<&
 
 #[derive(Debug, Serialize)]
 pub struct CheckIn {
+    pub utc_ms: u64,
     pub datetime: String,
     pub utc: String,
     pub age: String,
@@ -176,6 +177,7 @@ pub(super) fn check_in(observed_ms: u64, now_ms: u64) -> Option<CheckIn> {
         }
     };
     Some(CheckIn {
+        utc_ms: observed_ms,
         datetime: format!("{date}T{clock}Z"),
         utc: format!("{date} {clock} UTC"),
         age,

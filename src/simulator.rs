@@ -68,6 +68,23 @@ impl Store for Memory {
         Ok(())
     }
 
+    // This relay has no LoRa radio.
+    fn radio_enabled(&self) -> bool {
+        false
+    }
+
+    fn set_radio_enabled(&mut self, _: bool) -> hopaganda_relay::Result<()> {
+        Err(hopaganda_relay::Error::RadioOff)
+    }
+
+    fn radio_links(&self) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn set_radio_links(&mut self, _: Option<&[u8]>) -> hopaganda_relay::Result<()> {
+        Err(hopaganda_relay::Error::RadioOff)
+    }
+
     fn uploaded_backup(&self) -> Option<[u8; 32]> {
         self.0.lock().ok()?.uploaded_backup
     }

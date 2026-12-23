@@ -12,6 +12,7 @@ mod operator;
 mod pages;
 mod storage;
 mod tls;
+mod zone;
 
 #[cfg(test)]
 mod simulator;
@@ -182,6 +183,12 @@ async fn serve(config: Config) -> Result<()> {
     let (storage, mut owner) = Storage::open_configured(&config.state_dir, Some(config.backup_retention_days))
         .await
         .context("open Politburo storage")?;
+    let zone = zone::load();
+    tracing::info!(zone = zone.label(), rule = zone.rule, "Server time zone");
+    storage
+        .call(|db| Box::pin(db.use_server_zone(&zone.rule)))
+        .await
+        .context("apply the server's time zone")?;
     let hash = storage
         .call(|db| Box::pin(db.password()))
         .await

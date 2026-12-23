@@ -112,6 +112,8 @@ pub struct Database {
     state_dir: PathBuf,
     enrollment: management::Enrollments,
     journal: management::Journal,
+    /// The POSIX rule relays without a time zone of their own get, empty for UTC.
+    server_zone: String,
     _lock: File,
 }
 
@@ -203,6 +205,7 @@ impl Database {
             journal,
             connection,
             written: 0,
+            server_zone: String::new(),
             state_dir,
             _lock: lock,
         })

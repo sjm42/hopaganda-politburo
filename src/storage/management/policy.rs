@@ -41,7 +41,7 @@ impl Policy {
             return Err(field_error(
                 "time_zone",
                 "Pick a zone from the list, type its name such as Europe/Helsinki, or enter a POSIX rule such as \
-                 EET-2EEST,M3.5.0/3,M10.5.0/4. Leave it empty for UTC.",
+                 EET-2EEST,M3.5.0/3,M10.5.0/4. Leave it empty for the server's zone.",
             ));
         }
         // Import uses the same protocol NTP host validator as RelaySettings.
@@ -263,6 +263,40 @@ impl Database {
         pairings(&self.connection, id).await
     }
 
+    /// Give relays without a time zone of their own the server's, `rule`, from now on. Those whose published config
+    /// says otherwise get a new one.
+    pub async fn use_server_zone(&mut self, rule: &str) -> Result<()> {
+        rule.clone_into(&mut self.server_zone);
+        let mut rows = self
+            .connection
+            .query(
+                "SELECT r.relay_id, r.settings, v.payload FROM managed_relays r
+                    JOIN managed_desired d ON d.relay_id=r.relay_id AND d.stream='config'
+                    JOIN managed_revisions v ON v.relay_id=d.relay_id AND v.stream=d.stream AND v.revision=d.revision",
+                (),
+            )
+            .await?;
+        let mut changed = Vec::<DeviceId>::new();
+        while let Some(row) = rows.next().await? {
+            let settings: RelaySettings = serde_json::from_str(&row.get::<String>(1)?)?;
+            let published: RelayConfig = managed::decode(&row.get::<Vec<u8>>(2)?)?;
+            if settings.time_zone.is_empty() && published.relay_settings.time_zone != rule {
+                changed.push(row.get::<String>(0)?.parse()?);
+            }
+        }
+        drop(rows);
+        for relay in changed {
+            let tx = self.connection.unchecked_transaction().await?;
+            let current = policy(&tx, relay).await?;
+            // One relay's record that no longer fits must not keep Politburo from starting.
+            match publish_config(&tx, relay, &current, rule, now_ms()?).await {
+                Ok(()) => tx.commit().await?,
+                Err(error) => tracing::warn!(%relay, %error, "The server's time zone was not sent"),
+            }
+        }
+        Ok(())
+    }
+
     pub async fn set_policy(&self, id: DeviceId, proposed: Policy) -> Result<()> {
         let key = id.to_string();
         let tx = self.connection.unchecked_transaction().await?;
@@ -270,11 +304,11 @@ impl Database {
         check_package(&tx, proposed.relay_settings.display_firmware, "display").await?;
         check_package(&tx, proposed.relay_settings.relay_firmware, "relay").await?;
         if old.relay_settings == proposed.relay_settings && old.display_defaults == proposed.display_defaults {
-            config(id, &proposed, 1, 1, std::iter::empty()).map_err(policy_record_error)?;
+            config(id, &proposed, &self.server_zone, 1, 1, std::iter::empty()).map_err(policy_record_error)?;
             return Ok(());
         }
         let at = now_ms()?;
-        publish_config(&tx, id, &proposed, at)
+        publish_config(&tx, id, &proposed, &self.server_zone, at)
             .await
             .map_err(policy_record_error)?;
         tx.execute(
@@ -348,7 +382,7 @@ impl Database {
                 return Err(Error::Invalid("display is already approved on another relay"));
             }
             let current = policy(&tx, id).await?;
-            config(id, &current, 1, 1, std::iter::once(name.as_str()))?;
+            config(id, &current, &self.server_zone, 1, 1, std::iter::once(name.as_str()))?;
         }
         tx.execute(
             "UPDATE pairings SET decision=?3, name=?4 WHERE relay_id=?1 AND display_id=?2",
@@ -398,20 +432,26 @@ async fn pairings(conn: &Connection, id: DeviceId) -> Result<Vec<PendingPairing>
     Ok(entries)
 }
 
+/// The relay's config record. A policy without a time zone takes `server_zone`.
 pub(super) fn config<'a>(
     relay: DeviceId,
     policy: &Policy,
+    server_zone: &str,
     at: i64,
     revision: i64,
     names: impl Iterator<Item = &'a str>,
 ) -> Result<Vec<u8>> {
     policy.validate_fields()?;
+    let mut relay_settings = policy.relay_settings.clone();
+    if relay_settings.time_zone.is_empty() {
+        server_zone.clone_into(&mut relay_settings.time_zone);
+    }
     let config = RelayConfig {
         v: managed::VERSION,
         relay,
         revision: u64::try_from(revision)?,
         issued_ms: u64::try_from(at)?,
-        relay_settings: policy.relay_settings.clone(),
+        relay_settings,
         display_defaults: policy.display_defaults.clone(),
     };
     for name in names {
@@ -420,12 +460,19 @@ pub(super) fn config<'a>(
     Ok(managed::encode(&config)?)
 }
 
-pub(super) async fn publish_config(conn: &Connection, id: DeviceId, policy: &Policy, at: i64) -> Result<()> {
+pub(super) async fn publish_config(
+    conn: &Connection,
+    id: DeviceId,
+    policy: &Policy,
+    server_zone: &str,
+    at: i64,
+) -> Result<()> {
     let displays = pairings(conn, id).await?;
     let revision = stream_revision(conn, id, "config", at).await?;
     let bytes = config(
         id,
         policy,
+        server_zone,
         at,
         revision,
         displays

@@ -435,6 +435,71 @@ async fn publication(store: &Storage, stream: &str) -> Vec<u8> {
 }
 
 #[tokio::test]
+async fn relays_without_a_time_zone_get_the_servers() {
+    const HELSINKI: &str = "EET-2EEST,M3.5.0/3,M10.5.0/4";
+    let temp = tempdir().unwrap();
+    let (store, owner) = Storage::open(temp.path(), false).await.unwrap();
+    let broker = broker_access();
+    let api = Api::new(store.clone(), broker.clone()).router();
+    for (id, code) in [(RELAY_A, 41), (RELAY_B, 42)] {
+        enrolled(&store, &api, &broker, id, code).await;
+    }
+    let use_zone =
+        async |store: &Storage, rule: &'static str| store.call(move |db| Box::pin(db.use_server_zone(rule))).await;
+    let set = async |store: &Storage, id: DeviceId, zone: &'static str| {
+        store
+            .call(move |db| {
+                Box::pin(async move {
+                    let mut policy = db.relay_policy(id).await?;
+                    policy.relay_settings.time_zone = zone.into();
+                    db.set_policy(id, policy).await
+                })
+            })
+            .await
+            .unwrap();
+    };
+    // Every config waiting to be published: the relay and its zone.
+    let published = async |store: &Storage| {
+        let mut zones = Vec::new();
+        while let Some(next) = store.call(|db| Box::pin(db.next_publication())).await.unwrap() {
+            if next.stream == "config" {
+                let config: RelayConfig = serde_json::from_slice(&next.payload).unwrap();
+                zones.push((config.relay, config.relay_settings.time_zone));
+            }
+            store
+                .call(move |db| Box::pin(db.ack_stream(next.relay, next.stream, next.generation)))
+                .await
+                .unwrap();
+        }
+        zones.sort_by_key(|(relay, _)| relay.0);
+        zones
+    };
+    set(&store, RELAY_A, "").await;
+    set(&store, RELAY_B, "UTC0").await;
+    published(&store).await;
+
+    // Only the relay without its own zone gets a new config, once.
+    use_zone(&store, HELSINKI).await.unwrap();
+    assert_eq!(published(&store).await, [(RELAY_A, HELSINKI.to_owned())]);
+    use_zone(&store, HELSINKI).await.unwrap();
+    assert!(published(&store).await.is_empty());
+    // The policy itself stays blank, so it follows the server, also through a restart.
+    drop((store, api));
+    owner.await.unwrap();
+    let (store, _) = Storage::open(temp.path(), false).await.unwrap();
+    use_zone(&store, HELSINKI).await.unwrap();
+    assert!(published(&store).await.is_empty());
+    set(&store, RELAY_B, "").await;
+    assert_eq!(published(&store).await, [(RELAY_B, HELSINKI.to_owned())]);
+    use_zone(&store, "EST5").await.unwrap();
+    let both = [RELAY_A, RELAY_B].map(|id| (id, "EST5".to_owned()));
+    assert_eq!(published(&store).await, both);
+    // Back on a server that runs on UTC, blank means that again.
+    use_zone(&store, "").await.unwrap();
+    assert_eq!(published(&store).await, both.map(|(id, _)| (id, String::new())));
+}
+
+#[tokio::test]
 async fn policy_form_rejects_invalid_fields_and_publishes_only_valid_records() {
     let temp = tempdir().unwrap();
     let (store, _) = Storage::open(temp.path(), false).await.unwrap();
@@ -1923,7 +1988,7 @@ async fn display_status_preserves_application_and_checks_identity_and_revision()
             "<dt>Running firmware</dt><dd>\n          1.2.3 · build 07070707".into(),
             "<dt>Assigned package</dt><dd>1.2.3\n".into(),
             "Assign another file".into(),
-            "<time datetime=\"1970-01-01T00:01:01Z\">1970-01-01 00:01:01 UTC</time>".into(),
+            "<time datetime=\"1970-01-01T00:01:01Z\" data-utc-ms=\"61000\">1970-01-01 00:01:01 UTC</time>".into(),
             "3710 mV".into(),
             "charging".into(),
             "-63 dBm".into(),
