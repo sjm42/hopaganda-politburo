@@ -322,7 +322,23 @@ impl Database {
         let old = policy(&tx, id).await?;
         check_package(&tx, proposed.relay_settings.display_firmware, "display").await?;
         check_package(&tx, proposed.relay_settings.relay_firmware, "relay").await?;
-        if old.relay_settings == proposed.relay_settings && old.display_defaults == proposed.display_defaults {
+        // The relay may run on other Wi-Fi than its settings say: a local override, or the set before one that failed.
+        // Saving is how the despot replaces those, so it publishes then even without a change.
+        let report = first(
+            &tx,
+            "SELECT payload FROM managed_reports WHERE relay_id=?1 AND topic='config/reported'",
+            [&*key],
+        )
+        .await?
+        .map(|row| row.get::<Vec<u8>>(0))
+        .transpose()?;
+        let strayed = report
+            .and_then(|payload| managed::decode::<managed::ConfigReported>(&payload).ok())
+            .is_some_and(|report| report.wifi != managed::WifiSource::Central);
+        if !strayed
+            && old.relay_settings == proposed.relay_settings
+            && old.display_defaults == proposed.display_defaults
+        {
             config(id, &proposed, &proposed.relay_settings, 1, 1, std::iter::empty()).map_err(policy_record_error)?;
             return Ok(());
         }

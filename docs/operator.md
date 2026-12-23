@@ -9,7 +9,8 @@ devices and change assignments. The example site is North Gallery, with an Entra
 2. Paste the URL into the relay's Politburo page and submit the enrollment. Check that the relay has
    network access and a valid clock.
 3. Compare the full device HTTPS certificate fingerprint on both screens. Match the relay ID and six-digit
-   code to its pending row. Choose which settings to import and approve the row.
+   code to its pending row. The row lists the relay's displays, and the relays behind it over LoRa with theirs. They
+   are accepted with it unless you untick **Accept these displays**. Choose which settings to import and approve.
 4. Let the relay finish enrollment and reconnect. Open its Politburo page and check **Broker availability**
    and **Relay delivery**. If it stays pending, check the device URL, the relay clock and its connection
    diagnostics. [Deployment and commissioning](deployment.md#enrollment-and-backup-commissioning)
@@ -20,7 +21,8 @@ devices and change assignments. The example site is North Gallery, with an Entra
 
 A relay for a place without a network is paired over LoRa with one that has it, its bridge. That is done on the two
 relays, with their admin tokens. Once the bridge is enrolled, the remote relay appears in **Fleet** by itself, marked
-**Over LoRa through** the bridge. There is nothing to approve but its displays.
+**Over LoRa through** the bridge, with the displays you saw when you approved the bridge. Those of a relay marked **Not
+heard from yet** there, or paired with a bridge that was enrolled before, wait for approval on its page.
 
 - Assign its content, settings, site and displays on its own page as for any relay. It starts with the settings it had,
   and with the bridge's site and content if it had none here.

@@ -226,16 +226,42 @@ pub(super) async fn claim(
     Ok(valid.then(|| row.get(0)).transpose()?)
 }
 
-/// Approve a display claimed by `request` and close the request. A display approved on another relay stays pending.
-/// The name is the despot's, else the one the relay submitted, else the default when both are taken or unusable.
-pub(super) async fn approve_claimed(
+/// Accept the displays a relay had when the despot approved its enrollment, under the names they had. One the despot
+/// rejected or retired there before keeps that decision, and one approved on another relay stays pending.
+pub(super) async fn accept_imported(
     conn: &Connection,
     relay: DeviceId,
-    display: &str,
-    request: u64,
-    names: [&str; 2],
+    displays: &[managed::DisplayImport],
     now: i64,
-) -> Result<bool> {
+) -> Result<()> {
+    let key = relay.to_string();
+    for entry in displays {
+        let display = entry.display.to_string();
+        let pending = first(
+            conn,
+            "SELECT 1 FROM pairings WHERE relay_id=?1 AND display_id=?2 AND decision='pending' AND retired_ms IS NULL",
+            params![key.clone(), display.clone()],
+        )
+        .await?
+        .is_some();
+        if pending && accept(conn, relay, &display, &[&entry.name]).await? {
+            audit(
+                conn,
+                "despot",
+                "display-accepted",
+                &format!("{key}/{display}"),
+                None,
+                now,
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// Approve a submitted display under the first of `names` that is free and usable, else under its default name.
+/// Returns whether it was: not while it is approved on another relay.
+async fn accept(conn: &Connection, relay: DeviceId, display: &str, names: &[&str]) -> Result<bool> {
     let key = relay.to_string();
     if first(
         conn,
@@ -259,26 +285,54 @@ pub(super) async fn approve_claimed(
         taken.push(row.get::<String>(0)?.to_ascii_lowercase());
     }
     let current = policy(conn, relay).await?;
+    // Without its Wi-Fi settings, which the despot adds later, there are no settings to try the name with.
+    let settings = &current.relay_settings;
+    let incomplete = settings.wifi.is_empty() && !settings.wifi_local;
     let name = names
-        .into_iter()
+        .iter()
         .find(|name| {
             !name.is_empty()
                 && valid_hostname(name)
                 && !taken.contains(&name.to_ascii_lowercase())
-                && config(relay, &current, &current.relay_settings, 1, 1, std::iter::once(*name)).is_ok()
+                && (incomplete || config(relay, &current, settings, 1, 1, std::iter::once(**name)).is_ok())
         })
+        .copied()
         .unwrap_or_default();
     conn.execute(
         "UPDATE pairings SET decision='approved', name=?3, retired_ms=NULL WHERE relay_id=?1 AND display_id=?2",
-        params![key.clone(), display, name],
+        params![key, display, name],
     )
     .await?;
+    Ok(true)
+}
+
+/// Approve a display claimed by `request` and close the request. A display approved on another relay stays pending.
+/// The name is the despot's, else the one the relay submitted, else the default when both are taken or unusable.
+pub(super) async fn approve_claimed(
+    conn: &Connection,
+    relay: DeviceId,
+    display: &str,
+    request: u64,
+    names: [&str; 2],
+    now: i64,
+) -> Result<bool> {
+    if !accept(conn, relay, display, &names).await? {
+        return Ok(false);
+    }
     conn.execute(
         "UPDATE pairing_requests SET state='approved', display_id=?2, updated_ms=?3 WHERE id=?1",
         params![i64::try_from(request)?, display, now],
     )
     .await?;
     publish_displays(conn, relay, now).await?;
-    audit(conn, "despot", "display-paired", &format!("{key}/{display}"), None, now).await?;
+    audit(
+        conn,
+        "despot",
+        "display-paired",
+        &format!("{relay}/{display}"),
+        None,
+        now,
+    )
+    .await?;
     Ok(true)
 }

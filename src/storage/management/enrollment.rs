@@ -1,4 +1,5 @@
 use super::*;
+use hopaganda_proto::managed::{RemoteOffer, RemoteState};
 
 const SESSION_MS: i64 = managed::PENDING_EXPIRY_S as i64 * 1000;
 const WINDOW_MS: i64 = managed::ENROLLMENT_WINDOW_S as i64 * 1000;
@@ -14,12 +15,43 @@ pub struct EnrollmentRow {
     pub expires_ms: i64,
     pub state: Decision,
     pub preview: ImportPreview,
+    pub displays: Vec<DisplayPreview>,
+    /// The relays it serves over LoRa.
+    pub remotes: Vec<RemotePreview>,
+}
+
+impl EnrollmentRow {
+    /// Whether there are displays to accept with it.
+    pub fn has_displays(&self) -> bool {
+        !self.displays.is_empty() || self.remotes.iter().any(|remote| !remote.displays.is_empty())
+    }
+}
+
+/// A display in a chain waiting for approval.
+#[derive(Clone, Debug, Serialize)]
+pub struct DisplayPreview {
+    pub display: DeviceId,
+    pub name: String,
+    pub model: String,
+    /// Why it is not accepted along with its relay.
+    pub waits: Option<String>,
+}
+
+/// A remote relay in a chain waiting for approval.
+#[derive(Clone, Debug, Serialize)]
+pub struct RemotePreview {
+    pub relay: DeviceId,
+    pub hostname: String,
+    /// Its model and firmware; empty while its bridge has not heard from it.
+    pub running: String,
+    /// Why it does not join, or not yet.
+    pub waits: Option<&'static str>,
+    pub displays: Vec<DisplayPreview>,
 }
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ImportPreview {
     pub wifi: Vec<String>,
-    pub displays: Vec<String>,
     pub hostname: String,
     pub ntp: String,
     pub time_zone: String,
@@ -32,11 +64,6 @@ impl From<&Import> for ImportPreview {
     fn from(import: &Import) -> Self {
         Self {
             wifi: import.wifi.iter().map(|p| p.ssid.clone()).collect(),
-            displays: import
-                .displays
-                .iter()
-                .map(|d| format!("{} · {}", d.display, d.name))
-                .collect(),
             hostname: import.hostname.clone(),
             ntp: import.ntp.clone(),
             time_zone: import.time_zone.clone(),
@@ -66,6 +93,7 @@ struct Pending {
     firmware: String,
     build: Option<String>,
     proposed: Import,
+    remotes: Vec<RemoteOffer>,
     expires_ms: i64,
     rejected: bool,
     approval: Option<Approval>,
@@ -76,6 +104,8 @@ struct Approval {
     epoch: i64,
     policy: Policy,
     imported_displays: Vec<managed::DisplayImport>,
+    /// These and the displays of its remote relays are accepted along with it. Otherwise they wait for approval.
+    accept_displays: bool,
     device_hash: [u8; 32],
     mqtt_hash: [u8; 32],
     collected: bool,
@@ -109,6 +139,8 @@ impl Pending {
             state: self.decision(),
             expires_ms: self.expires_ms,
             preview: (&self.proposed).into(),
+            displays: Vec::new(),
+            remotes: Vec::new(),
         }
     }
 }
@@ -189,21 +221,41 @@ impl MqttIdentity {
     }
 }
 
-/// Submit the displays a relay had before its enrollment, for the despot to decide on.
-pub(super) async fn import_displays(tx: &Connection, relay: &str, displays: &[managed::DisplayImport]) -> Result<()> {
+/// Submit the displays a relay had before its enrollment, for the despot to decide on. Beyond the limit a relay submits
+/// them by itself later.
+pub(super) async fn import_displays(
+    tx: &Connection,
+    relay: DeviceId,
+    displays: &[managed::DisplayImport],
+) -> Result<()> {
+    let relay = relay.to_string();
+    let known: i64 = required(
+        tx,
+        "SELECT COUNT(*) FROM pairings WHERE relay_id=?1 AND decision!='rejected'",
+        [&*relay],
+    )
+    .await?
+    .get(0)?;
+    let room = managed::MAX_DISPLAYS.saturating_sub(usize::try_from(known)?);
+    let mut added = 0;
     for entry in displays {
-        tx.execute(
-            "INSERT INTO pairings (relay_id,display_id,model,firmware,build,name,decision)
+        if added == room {
+            break;
+        }
+        added += usize::try_from(
+            tx.execute(
+                "INSERT INTO pairings (relay_id,display_id,model,firmware,build,name,decision)
              VALUES (?1, ?2, ?3, ?4, NULL, ?5, 'pending') ON CONFLICT(relay_id,display_id) DO NOTHING",
-            params![
-                relay,
-                entry.display.to_string(),
-                entry.model.clone(),
-                entry.firmware.clone(),
-                entry.name.clone()
-            ],
-        )
-        .await?;
+                params![
+                    relay.clone(),
+                    entry.display.to_string(),
+                    entry.model.clone(),
+                    entry.firmware.clone(),
+                    entry.name.clone()
+                ],
+            )
+            .await?,
+        )?;
     }
     Ok(())
 }
@@ -219,17 +271,103 @@ impl Database {
         Ok(self.enrollment.window_ms)
     }
 
-    pub fn enrollment_rows(&self) -> Result<(i64, Vec<EnrollmentRow>)> {
+    pub async fn enrollment_rows(&self) -> Result<(i64, Vec<EnrollmentRow>)> {
         let now = now_ms()?;
-        let mut rows: Vec<_> = self
-            .enrollment
-            .pending
-            .values()
-            .filter(|p| p.expires_ms > now && !p.rejected)
-            .map(Pending::row)
-            .collect();
+        let mut rows = Vec::new();
+        for pending in self.enrollment.pending.values() {
+            if pending.expires_ms <= now || pending.rejected {
+                continue;
+            }
+            let mut row = pending.row();
+            // The relay a display was first seen with in this chain.
+            let mut seen = HashMap::new();
+            row.displays = self
+                .preview_displays(pending.id, &pending.proposed.displays, &mut seen)
+                .await?;
+            for offer in &pending.remotes {
+                row.remotes
+                    .push(self.preview_remote(pending.id, offer, &mut seen).await?);
+            }
+            rows.push(row);
+        }
         rows.sort_by_key(|row| row.relay.0);
         Ok((self.enrollment.window_ms, rows))
+    }
+
+    async fn preview_remote(
+        &self,
+        bridge: DeviceId,
+        offer: &RemoteOffer,
+        seen: &mut HashMap<DeviceId, DeviceId>,
+    ) -> Result<RemotePreview> {
+        let relay = offer.link.relay;
+        let (state, ..) = self.remote_standing(bridge, offer.link).await?;
+        let details = offer.details.as_ref();
+        let waits = match state {
+            RemoteState::Removed => Some("Removed from Politburo before. Pair the two relays anew to bring it back."),
+            RemoteState::Elsewhere => Some("Already enrolled by itself or through another relay. It stays there."),
+            _ if details.is_none() => {
+                Some("Not heard from yet. It joins by itself later, and its displays then wait for approval.")
+            }
+            _ => None,
+        };
+        let displays = match details {
+            Some(details) if !matches!(state, RemoteState::Removed | RemoteState::Elsewhere) => {
+                self.preview_displays(relay, &details.import.displays, seen).await?
+            }
+            _ => Vec::new(),
+        };
+        Ok(RemotePreview {
+            relay,
+            hostname: details.map(|d| d.import.hostname.clone()).unwrap_or_default(),
+            running: details
+                .map(|d| format!("{} · {}", d.model, d.firmware))
+                .unwrap_or_default(),
+            waits,
+            displays,
+        })
+    }
+
+    async fn preview_displays(
+        &self,
+        relay: DeviceId,
+        displays: &[managed::DisplayImport],
+        seen: &mut HashMap<DeviceId, DeviceId>,
+    ) -> Result<Vec<DisplayPreview>> {
+        let mut previews = Vec::new();
+        for entry in displays {
+            let display = entry.display.to_string();
+            let before = first(
+                &self.connection,
+                "SELECT decision FROM pairings WHERE relay_id=?1 AND display_id=?2",
+                params![relay.to_string(), display.clone()],
+            )
+            .await?
+            .map(|row| row.get::<String>(0))
+            .transpose()?;
+            let elsewhere = first(
+                &self.connection,
+                "SELECT relay_id FROM pairings WHERE display_id=?1 AND relay_id<>?2 AND decision='approved'",
+                params![display, relay.to_string()],
+            )
+            .await?
+            .map(|row| row.get::<String>(0))
+            .transpose()?
+            .or_else(|| seen.get(&entry.display).map(DeviceId::to_string));
+            seen.entry(entry.display).or_insert(relay);
+            let waits = match (before.as_deref(), elsewhere) {
+                (Some("rejected"), _) => Some("rejected or removed here before".into()),
+                (_, Some(other)) => Some(format!("belongs to relay {other}")),
+                _ => None,
+            };
+            previews.push(DisplayPreview {
+                display: entry.display,
+                name: entry.name.clone(),
+                model: entry.model.clone(),
+                waits,
+            });
+        }
+        Ok(previews)
     }
 
     pub(super) async fn relay_epoch(&self, id: DeviceId) -> Result<Option<i64>> {
@@ -292,6 +430,7 @@ impl Database {
             firmware: request.firmware,
             build: request.build,
             proposed: request.import,
+            remotes: request.remotes,
             expires_ms: now.checked_add(SESSION_MS).ok_or(Error::Exhausted)?,
             rejected: false,
             approval: None,
@@ -330,11 +469,7 @@ impl Database {
         managed::encode(&credentials)?;
         let mut proposed = pending.proposed.clone();
         let policy = Policy::imported(&mut proposed, choices);
-        let imported_displays = if choices.displays {
-            proposed.displays
-        } else {
-            Vec::new()
-        };
+        let imported_displays = proposed.displays;
         if !policy.relay_settings.wifi.is_empty() {
             config(
                 id,
@@ -350,6 +485,7 @@ impl Database {
             epoch: self.journal.epoch(id),
             policy,
             imported_displays,
+            accept_displays: choices.displays,
             device_hash: digest(credentials.device_token.as_str()),
             mqtt_hash: digest(credentials.mqtt.password.as_str()),
             collected: false,
@@ -367,6 +503,7 @@ impl Database {
         pending.rejected = true;
         pending.approval = None;
         pending.proposed = Import::default();
+        pending.remotes = Vec::new();
         Ok(())
     }
 
@@ -433,14 +570,20 @@ impl Database {
             ],
         )
         .await?;
-        import_displays(&tx, &relay, &approval.imported_displays).await?;
+        import_displays(&tx, id, &approval.imported_displays).await?;
+        if approval.accept_displays {
+            super::pairing::accept_imported(&tx, id, &approval.imported_displays, now).await?;
+        }
         if !policy.relay_settings.wifi.is_empty() {
             publish_config(&tx, id, policy, &self.server_zone, now).await?;
         }
         publish_displays(&tx, id, now).await?;
         audit(&tx, "despot", "relay-enrolled", &relay, None, now).await?;
         tx.commit().await?;
-        self.enrollment.pending.remove(&id);
+        if let Some(pending) = self.enrollment.pending.remove(&id) {
+            let accept = pending.approval.is_some_and(|a| a.accept_displays);
+            self.enroll_offered(id, pending.remotes, accept).await;
+        }
         Ok(())
     }
 

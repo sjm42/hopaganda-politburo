@@ -224,8 +224,9 @@ Display names come from the association records. Politburo takes admin tokens on
 publishes only the PBKDF2 hash. Managed settings take precedence over local values.
 
 The first network join is local. Stage a central Wi-Fi change: the relay keeps its last working profile set,
-reverts if the new set cannot reach the broker within a bounded time, and reports the outcome. An emergency repair
-through the recovery AP is reported as a local network override, which the despot adopts or replaces. Visitor Wi-Fi
+reverts if the new set cannot reach the broker within a bounded time, and reports the outcome. A local
+override, made on the relay's page or through the recovery AP, is on the same trial and reported, and the despot adopts
+or replaces it: saving the relay's settings sends them again then, even unchanged. Visitor Wi-Fi
 shown on the signs is separate content with no authority over the network the relay joins.
 
 Validate a complete bounded settings record before the relay persists and acknowledges it. Reuse the BLE settings

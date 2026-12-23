@@ -196,7 +196,7 @@ pub async fn bounded(request: Request, max: usize, content_type: &str) -> Result
 }
 
 async fn json<T: Validate + DeserializeOwned>(request: Request) -> DeviceResult<T> {
-    let bytes = bounded(request, managed::MAX_BODY_BYTES, "application/json").await?;
+    let bytes = bounded(request, T::MAX_BYTES, "application/json").await?;
     if bytes.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
         return Err(Error::Invalid("request body must be an object").into());
     }

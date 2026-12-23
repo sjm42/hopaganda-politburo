@@ -80,7 +80,7 @@ async fn index(State(app): State<Operator>, headers: HeaderMap) -> Result<Html<S
         .storage
         .call(|db| {
             Box::pin(async move {
-                let (window, enrollments) = db.enrollment_rows()?;
+                let (window, enrollments) = db.enrollment_rows().await?;
                 Ok((
                     window,
                     enrollments,

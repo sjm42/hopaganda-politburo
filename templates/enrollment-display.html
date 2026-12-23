@@ -1,0 +1,2 @@
+<p class="chain-display">Display {% if display.name.is_empty() %}{{ display.display }}{% else %}{{ display.name }} · {{ display.display }}{% endif %} · {{ display.model }}
+{%- if let Some(waits) = display.waits %}<small>Waits for your approval: {{ waits }}.</small>{% endif %}</p>

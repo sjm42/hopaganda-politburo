@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.1.0 (2026-12-23)
+
+- **Approving a relay accepts its displays too**, under the names they have, and the relays behind it over LoRa with
+  theirs. The form lists them all. Untick **Accept these displays** to decide on each later. Displays that were rejected
+  or removed there before, or belong to another relay, still wait for approval, and so do those paired later on the
+  relay's own page. Remote relays appear on the form with relay firmware 2.1.0 on the bridge.
+- A relay on Wi-Fi networks set on its own page (**Local override**, relay firmware 2.1.0), or back on earlier ones
+  because the new did not work, says so on its page. Saving its settings there sends them again, even unchanged. Before,
+  that did nothing.
+
 ## 2.0.0 (2026-12-23)
 
 Relays and displays with earlier firmware go on working. Update Politburo before them.

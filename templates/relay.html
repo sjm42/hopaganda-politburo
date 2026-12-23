@@ -83,7 +83,8 @@
       {% else %}<strong>Unknown</strong>{% endif %}
     </p>
     {% if via.is_none() %}<p>Wi-Fi source <strong>{% if let Some(wifi) = delivery.wifi %}{{ crate::pages::wire(wifi) }}{% else %}Unknown{% endif %}</strong>
-      · SSID <strong>{{ delivery.ssid|assigned_or("Unknown") }}</strong></p>{% endif %}
+      · SSID <strong>{{ delivery.ssid|assigned_or("Unknown") }}</strong></p>
+    {% if let Some(note) = self.wifi_note() %}<p class="notice">{{ note }}</p>{% endif %}{% endif %}
     <div class="fields delivery-streams">
       {% for stream in delivery.streams %}
       <section class="delivery-stream" aria-label="{{ stream.label }} delivery">

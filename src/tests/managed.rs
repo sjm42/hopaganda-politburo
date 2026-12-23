@@ -43,7 +43,7 @@ pub(super) fn broker_access() -> MqttIdentity {
     }
 }
 
-fn enrollment(relay: DeviceId, seed: u8) -> EnrollmentRequest {
+pub(super) fn enrollment(relay: DeviceId, seed: u8) -> EnrollmentRequest {
     EnrollmentRequest {
         relay,
         model: "Wio-LR2021".into(),
@@ -66,6 +66,7 @@ fn enrollment(relay: DeviceId, seed: u8) -> EnrollmentRequest {
             }],
             ..Import::default()
         },
+        remotes: Vec::new(),
     }
 }
 
@@ -99,7 +100,7 @@ pub(super) async fn device_error(response: Response, status: StatusCode, code: E
 
 async fn current_attempt(store: &Storage, relay: DeviceId) -> String {
     store
-        .call(move |db| Box::pin(async move { db.enrollment_rows() }))
+        .call(move |db| Box::pin(async move { db.enrollment_rows().await }))
         .await
         .unwrap()
         .1
@@ -109,7 +110,19 @@ async fn current_attempt(store: &Storage, relay: DeviceId) -> String {
         .attempt
 }
 
+/// Decide on an enrollment. Its displays are not accepted along with it.
 async fn decision(store: &Storage, request: &EnrollmentRequest, broker: &MqttIdentity, approve: bool) {
+    let displays = false;
+    decide(store, request, broker, approve, displays).await;
+}
+
+pub(super) async fn decide(
+    store: &Storage,
+    request: &EnrollmentRequest,
+    broker: &MqttIdentity,
+    approve: bool,
+    displays: bool,
+) {
     let (id, code, broker) = (request.relay, request.code.clone(), broker.clone());
     let attempt = current_attempt(store, id).await;
     store
@@ -122,7 +135,7 @@ async fn decision(store: &Storage, request: &EnrollmentRequest, broker: &MqttIde
                         &attempt,
                         ImportChoices {
                             wifi: true,
-                            displays: true,
+                            displays,
                             ..Default::default()
                         },
                         &broker,
@@ -167,7 +180,7 @@ pub(super) async fn approved_credentials(
     collected(api, &enrollment.session).await
 }
 
-async fn collected(api: &Router, session: &Secret) -> Credentials {
+pub(super) async fn collected(api: &Router, session: &Secret) -> Credentials {
     let reply = collect(api, session).await;
     assert_eq!(reply.status(), StatusCode::OK);
     value(reply).await
@@ -2211,6 +2224,35 @@ async fn managed_reports_keep_observed_times_and_check_scope() {
     }
     assert!(html.contains("transition observed"));
     assert!(html.contains("<h3>Pending</h3>") && html.contains("<h3>Approved</h3>"));
+
+    // Saving unchanged settings sends nothing, unless the relay runs on other Wi-Fi: then it ends that.
+    let save = async || {
+        store
+            .call(|db| {
+                Box::pin(async move {
+                    let policy = db.relay_policy(RELAY_A).await?;
+                    db.set_policy(RELAY_A, policy).await?;
+                    let settings = db.delivery(RELAY_A, &[]).await?.streams.swap_remove(1);
+                    Ok(settings.desired.max(settings.published))
+                })
+            })
+            .await
+            .unwrap()
+    };
+    let before = save().await;
+    assert_eq!(save().await, before);
+    for (at, wifi) in [
+        (1_000, managed::WifiSource::Override),
+        (2_000, managed::WifiSource::Reverted),
+    ] {
+        let mut strayed = report.clone();
+        strayed.wifi = wifi;
+        strayed.observed_ms = Some(at);
+        let strayed = message("config/reported", managed::encode(&strayed).unwrap(), false);
+        assert!(mqtt::ingest(&store, &strayed).await.unwrap());
+        let sent = save().await;
+        assert!(save().await > sent && sent > before);
+    }
 }
 
 #[tokio::test]

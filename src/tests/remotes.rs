@@ -3,9 +3,9 @@ use axum::{Router, http::StatusCode, response::Response};
 use hopaganda_proto::{
     DeviceId,
     managed::{
-        self, Decision, DisplayStatus, ErrorCode, Import, PairingMark, PairingReply, PairingRequest, RelayConfig,
-        RelayDisplays, RelayStatus, RemoteDetails, RemoteEnrollment, RemoteLink, RemoteList, RemotePairing,
-        RemoteReply, RemoteState,
+        self, Decision, DisplayImport, DisplayStatus, ErrorCode, Import, PairingMark, PairingReply, PairingRequest,
+        RelayConfig, RelayDisplays, RelayStatus, RemoteDetails, RemoteEnrollment, RemoteLink, RemoteList, RemoteOffer,
+        RemotePairing, RemoteReply, RemoteState,
     },
 };
 use rumqttc::{Publish, QoS};
@@ -14,7 +14,10 @@ use tempfile::{TempDir, tempdir};
 
 use super::{
     RELAY_A, RELAY_B, body,
-    managed::{broker_access, callback, device_error, device_json, enrolled, form_body, mqtt_login, operator, value},
+    managed::{
+        broker_access, callback, collected, confirm, decide, device_error, device_json, enrolled, enrollment,
+        form_body, mqtt_login, operator, value,
+    },
     request, session,
 };
 use crate::{
@@ -620,4 +623,184 @@ async fn a_bridge_brings_the_backups_of_its_remote_relays() {
     assert!(page.contains("Download archive"));
     site.list(&[]).await;
     assert_eq!(put(RELAY_B, RELAY_B).await, StatusCode::NOT_FOUND);
+}
+
+fn import(display: DeviceId, name: &str) -> DisplayImport {
+    DisplayImport {
+        display,
+        name: name.into(),
+        model: "E1002".into(),
+        firmware: "2.0.0".into(),
+    }
+}
+
+fn offer(relay: DeviceId, displays: Vec<DisplayImport>) -> RemoteOffer {
+    let mut details = details();
+    details.import.displays = displays;
+    RemoteOffer {
+        link: link(relay, 1),
+        details: Some(details),
+    }
+}
+
+/// The names under which a relay's displays are approved.
+fn approved(all: &[(String, Vec<u8>)]) -> Vec<(DeviceId, String)> {
+    let displays = stream::<RelayDisplays>(all, "displays").displays;
+    displays.into_iter().map(|d| (d.display, d.name)).collect()
+}
+
+#[tokio::test]
+async fn approving_a_bridge_accepts_its_whole_chain() {
+    const BRIDGE: DeviceId = DeviceId([0x02, 0x11, 0x22, 0x33, 0x44, 0x81]);
+    const REMOTE: DeviceId = DeviceId([0x02, 0x11, 0x22, 0x33, 0x44, 0x82]);
+    const SILENT: DeviceId = DeviceId([0x02, 0x11, 0x22, 0x33, 0x44, 0x83]);
+    let sign = |n| DeviceId([0x02, 0x11, 0x22, 0x33, 0x55, n]);
+    let site = Site::new().await;
+    let broker = broker_access();
+    // Relay A has a sign that the new chain also claims.
+    let taken = PairingRequest {
+        display: sign(9),
+        model: "E1002".into(),
+        firmware: "2.0.0".into(),
+        build: None,
+        name: "stairs".into(),
+        request: None,
+    };
+    site.post("displays/pending", &taken).await;
+    let path = format!("/manage/relays/{RELAY_A}/displays/{}", sign(9));
+    let form = [("name", "stairs"), ("decision", "approve")];
+    assert_eq!(site.submit_form(&path, &form).await.status(), StatusCode::SEE_OTHER);
+
+    let mut request = enrollment(BRIDGE, 81);
+    request.import.displays = vec![import(sign(1), "lobby"), import(sign(2), "")];
+    let signs = vec![
+        import(sign(3), "quay"),
+        import(sign(4), "Quay"),
+        import(sign(9), "stairs"),
+    ];
+    request.remotes = vec![
+        offer(REMOTE, signs),
+        RemoteOffer {
+            link: link(SILENT, 1),
+            details: None,
+        },
+    ];
+    let open = async || {
+        let window = site.store.call(|db| Box::pin(async move { db.open_enrollment() }));
+        window.await.unwrap();
+    };
+    open().await;
+    let answer = device_json(&site.api, "enrollments", None, &request).await;
+    assert_eq!(answer.status(), StatusCode::ACCEPTED);
+
+    // The despot sees it all before approving, and what will not come along.
+    let page = site.page("/manage").await;
+    for shown in [
+        "lobby",
+        "quay",
+        &sign(2).to_string(),
+        "pier",
+        &REMOTE.to_string(),
+        &SILENT.to_string(),
+        "Not heard from yet",
+        &format!("belongs to relay {RELAY_A}"),
+    ] {
+        assert!(page.contains(shown), "{shown}");
+    }
+    decide(&site.store, &request, &broker, true, true).await;
+    let credentials = collected(&site.api, &request.session).await;
+    site.published(BRIDGE).await;
+    assert_eq!(confirm(&site.api, &credentials).await.status(), StatusCode::NO_CONTENT);
+
+    let mut own = Vec::new();
+    let mut behind = Vec::new();
+    while let Some(next) = super::next(&site.store).await {
+        let entry = (next.stream.clone(), next.payload.clone());
+        if next.relay == BRIDGE.to_string() {
+            own.push(entry);
+        } else if next.relay == REMOTE.to_string() {
+            behind.push(entry);
+        }
+        let (relay, stream, generation) = (next.relay, next.stream, next.generation);
+        let ack = site
+            .store
+            .call(move |db| Box::pin(db.ack_stream(relay, stream, generation)));
+        ack.await.unwrap();
+    }
+    assert_eq!(approved(&own), [(sign(1), "lobby".into()), (sign(2), String::new())]);
+    // A name that is taken falls back to the default one, and relay A keeps its sign.
+    assert_eq!(approved(&behind), [(sign(3), "quay".into()), (sign(4), String::new())]);
+    assert_eq!(stream::<RelayConfig>(&behind, "config").relay_settings.hostname, "pier");
+    let list = RemoteList {
+        remotes: vec![link(REMOTE, 1), link(SILENT, 1)],
+    };
+    let answer = device_json(&site.api, "remotes", Some(&credentials.device_token), &list).await;
+    assert_eq!(states(answer).await, [RemoteState::Enrolled, RemoteState::Unknown]);
+
+    // Enrolled anew, the chain keeps what the despot decided: a rejected sign stays out, and a new one joins.
+    let path = format!("/manage/relays/{REMOTE}/displays/{}", sign(3));
+    let form = [("name", "quay"), ("decision", "reject")];
+    assert_eq!(site.submit_form(&path, &form).await.status(), StatusCode::SEE_OTHER);
+    site.revoke(BRIDGE).await;
+    site.kicks().await;
+    let mut again = enrollment(BRIDGE, 82);
+    again.import.displays = vec![import(sign(1), "lobby")];
+    again.remotes = vec![offer(REMOTE, vec![import(sign(3), "quay"), import(sign(5), "mole")])];
+    open().await;
+    device_json(&site.api, "enrollments", None, &again).await;
+    assert!(site.page("/manage").await.contains("rejected or removed here before"));
+    decide(&site.store, &again, &broker, true, true).await;
+    let credentials = collected(&site.api, &again.session).await;
+    site.published(REMOTE).await;
+    confirm(&site.api, &credentials).await;
+    let signs = approved(&site.published(REMOTE).await);
+    assert_eq!(signs, [(sign(4), String::new()), (sign(5), "mole".into())]);
+}
+
+#[tokio::test]
+async fn the_largest_chain_enrolls_at_once() {
+    const BRIDGE: DeviceId = DeviceId([0x02, 0x11, 0x22, 0x33, 0x66, 0]);
+    let site = Site::new().await;
+    let signs = |relay: u8| -> Vec<DisplayImport> {
+        let sign = |n| {
+            import(
+                DeviceId([2, 0, 0, 0, relay, n]),
+                &format!("relay-{relay}-a-long-hostname-{n:07}"),
+            )
+        };
+        (0..managed::MAX_DISPLAYS as u8).map(sign).collect()
+    };
+    let mut request = enrollment(BRIDGE, 90);
+    request.import.displays = signs(0);
+    let remote = |n| DeviceId([0x02, 0x11, 0x22, 0x33, 0x66, n]);
+    request.remotes = (1..=managed::MAX_REMOTES as u8)
+        .map(|n| offer(remote(n), signs(n)))
+        .collect();
+    let size = managed::encode(&request).unwrap().len();
+    assert!(size > 3 * managed::MAX_BODY_BYTES, "{size}");
+    site.store
+        .call(|db| Box::pin(async move { db.open_enrollment() }))
+        .await
+        .unwrap();
+    let answer = device_json(&site.api, "enrollments", None, &request).await;
+    assert_eq!(answer.status(), StatusCode::ACCEPTED);
+    decide(&site.store, &request, &broker_access(), true, true).await;
+    let credentials = collected(&site.api, &request.session).await;
+    assert_eq!(confirm(&site.api, &credentials).await.status(), StatusCode::NO_CONTENT);
+    let mut accepted = std::collections::BTreeMap::new();
+    while let Some(next) = super::next(&site.store).await {
+        if next.stream == "displays" {
+            let displays: RelayDisplays = managed::decode(&next.payload).unwrap();
+            assert!(displays.displays.iter().all(|d| !d.name.is_empty()));
+            accepted.insert(next.relay.clone(), displays.displays.len());
+        }
+        let (relay, stream, generation) = (next.relay, next.stream, next.generation);
+        site.store
+            .call(move |db| Box::pin(db.ack_stream(relay, stream, generation)))
+            .await
+            .unwrap();
+    }
+    accepted.remove(&RELAY_A.to_string());
+    assert_eq!(accepted.len(), 1 + managed::MAX_REMOTES);
+    assert!(accepted.values().all(|n| *n == managed::MAX_DISPLAYS));
 }

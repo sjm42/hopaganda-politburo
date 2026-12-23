@@ -1,8 +1,8 @@
 //! Remote relays: reached over LoRa through an enrolled relay, their bridge. The bridge's enrollment vouches for the
-//! relays paired with it, so they are enrolled without asking the despot. They get no credentials: the bridge submits
-//! their displays and carries their topics.
+//! relays paired with it: the despot sees those it has at its enrollment, and later ones are enrolled without asking.
+//! They get no credentials: the bridge submits their displays and carries their topics.
 use hopaganda_proto::managed::{
-    RemoteEnrollment, RemoteLink, RemoteList, RemotePairing, RemoteReply, RemoteStanding, RemoteState,
+    RemoteEnrollment, RemoteLink, RemoteList, RemoteOffer, RemotePairing, RemoteReply, RemoteStanding, RemoteState,
 };
 
 use super::enrollment::random;
@@ -115,18 +115,46 @@ impl Database {
 
     /// What becomes of the pairing `link` that `bridge` reports, noting it for a relay already enrolled.
     async fn remote_state(&self, bridge: DeviceId, link: RemoteLink) -> Result<RemoteState> {
+        let (state, moved_from, noted) = self.remote_standing(bridge, link).await?;
+        if state != RemoteState::Enrolled {
+            return Ok(state);
+        }
+        // Still or again with this bridge, or moved here from another one. Its policy stays as it is.
+        let key = link.relay.to_string();
+        let actor = bridge.to_string();
+        if !noted {
+            self.connection
+                .execute(
+                    "UPDATE managed_relays SET via_relay=?2, via_pairing=?3, via_listed=1 WHERE relay_id=?1",
+                    params![key.clone(), actor.clone(), link.pairing.to_string()],
+                )
+                .await?;
+        }
+        if moved_from != Some(bridge) {
+            audit(&self.connection, &actor, "relay-moved", &key, None, now_ms()?).await?;
+        }
+        Ok(state)
+    }
+
+    /// What the pairing `link` of `bridge` would come to, and for an enrolled relay its bridge so far and whether that
+    /// is already noted.
+    pub(super) async fn remote_standing(
+        &self,
+        bridge: DeviceId,
+        link: RemoteLink,
+    ) -> Result<(RemoteState, Option<DeviceId>, bool)> {
         if link.relay == bridge {
             return Err(Error::Invalid("a relay cannot be its own bridge"));
         }
-        let key = link.relay.to_string();
+        let only = |state| Ok((state, None, false));
         let Some(row) = first(
             &self.connection,
             "SELECT epoch, via_relay, via_pairing, via_listed FROM managed_relays WHERE relay_id=?1",
-            [&*key],
+            [link.relay.to_string()],
         )
         .await?
         else {
-            return Ok(RemoteState::Unknown);
+            return only(RemoteState::Unknown);
         };
         let active = self.journal.permitted(link.relay, row.get(0)?);
         let via = row
@@ -136,33 +164,20 @@ impl Database {
         let mark = link.pairing.to_string();
         let same_pairing = via == Some(bridge) && row.get::<Option<String>>(2)?.as_deref() == Some(&*mark);
         if !active {
-            return Ok(if same_pairing {
+            return only(if same_pairing {
                 RemoteState::Removed
             } else {
                 RemoteState::Unknown
             });
         }
         let Some(via) = via else {
-            return Ok(RemoteState::Elsewhere);
+            return only(RemoteState::Elsewhere);
         };
         let listed = row.get::<i64>(3)? != 0;
         if via != bridge && listed && self.mqtt_active(via).await? {
-            return Ok(RemoteState::Elsewhere);
+            return only(RemoteState::Elsewhere);
         }
-        // Still or again with this bridge, or moved here from another one. Its policy stays as it is.
-        if !same_pairing || !listed {
-            self.connection
-                .execute(
-                    "UPDATE managed_relays SET via_relay=?2, via_pairing=?3, via_listed=1 WHERE relay_id=?1",
-                    params![key.clone(), bridge.to_string(), mark],
-                )
-                .await?;
-        }
-        if via != bridge {
-            let actor = bridge.to_string();
-            audit(&self.connection, &actor, "relay-moved", &key, None, now_ms()?).await?;
-        }
-        Ok(RemoteState::Enrolled)
+        Ok((RemoteState::Enrolled, Some(via), same_pairing && listed))
     }
 
     /// The complete list of remote relays paired with `bridge`.
@@ -205,6 +220,23 @@ impl Database {
     /// Enroll a relay through its bridge, with the settings it has. It keeps its own Wi-Fi, and starts with the
     /// bridge's site and default content where it has none.
     pub async fn enroll_remote(&mut self, bridge: DeviceId, request: RemoteEnrollment) -> Result<RemoteReply> {
+        self.join_remote(bridge, request, false).await
+    }
+
+    /// Enroll the relays the despot saw when approving their bridge, with their displays if `accept`. One that cannot
+    /// be enrolled now follows later through the bridge.
+    pub(super) async fn enroll_offered(&mut self, bridge: DeviceId, offers: Vec<RemoteOffer>, accept: bool) {
+        for offer in offers {
+            let RemoteOffer { link, details } = offer;
+            let Some(details) = details else { continue };
+            let request = RemoteEnrollment { link, details };
+            if let Err(error) = self.join_remote(bridge, request, accept).await {
+                tracing::warn!(relay=%link.relay, %error, "A remote relay was not enrolled along with its bridge");
+            }
+        }
+    }
+
+    async fn join_remote(&mut self, bridge: DeviceId, request: RemoteEnrollment, accept: bool) -> Result<RemoteReply> {
         self.journal.check()?;
         let RemoteEnrollment { link, mut details } = request;
         let relay = link.relay;
@@ -212,6 +244,15 @@ impl Database {
             remotes: vec![RemoteStanding { relay, state }],
         };
         let state = self.remote_state(bridge, link).await?;
+        if state == RemoteState::Enrolled && accept {
+            // Known from before: its policy stays, and so do decisions about its displays.
+            let (now, displays) = (now_ms()?, &details.import.displays);
+            let tx = self.connection.unchecked_transaction().await?;
+            super::enrollment::import_displays(&tx, relay, displays).await?;
+            super::pairing::accept_imported(&tx, relay, displays, now).await?;
+            publish_displays(&tx, relay, now).await?;
+            tx.commit().await?;
+        }
         if state != RemoteState::Unknown {
             return Ok(reply(state));
         }
@@ -256,7 +297,10 @@ impl Database {
             ],
         )
         .await?;
-        super::enrollment::import_displays(&tx, &key, &details.import.displays).await?;
+        super::enrollment::import_displays(&tx, relay, &details.import.displays).await?;
+        if accept {
+            super::pairing::accept_imported(&tx, relay, &details.import.displays, now).await?;
+        }
         publish_config(&tx, relay, &policy, &self.server_zone, now).await?;
         publish_displays(&tx, relay, now).await?;
         audit(&tx, &bridge.to_string(), "relay-enrolled", &key, None, now).await?;

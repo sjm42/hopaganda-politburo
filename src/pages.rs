@@ -213,6 +213,21 @@ pub struct RelayPage {
 }
 
 impl RelayPage {
+    /// What to do about a relay that runs on other Wi-Fi networks than its settings say.
+    pub fn wifi_note(&self) -> Option<&'static str> {
+        match self.delivery.wifi? {
+            hopaganda_proto::managed::WifiSource::Central => None,
+            hopaganda_proto::managed::WifiSource::Reverted => Some(
+                "The relay did not reach Politburo with the Wi-Fi in its settings and went back to the networks before. \
+                 Correct the profiles below. Saving the settings, changed or not, sends them again.",
+            ),
+            hopaganda_proto::managed::WifiSource::Override => Some(
+                "The relay runs on Wi-Fi networks set on its own page. Saving the settings below, changed or not, ends \
+                 that. If the relay does not reach Politburo with the Wi-Fi in them, it goes back.",
+            ),
+        }
+    }
+
     /// The attributes marking a policy field as the one to correct.
     pub fn invalid(&self, field: &str) -> &'static str {
         match &self.policy_error {

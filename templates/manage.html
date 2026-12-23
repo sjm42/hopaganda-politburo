@@ -88,15 +88,27 @@
           <input type="hidden" name="csrf" value="{{ chrome.csrf }}">
           <input type="hidden" name="code" value="{{ row.code }}">
           <input type="hidden" name="attempt" value="{{ row.attempt }}">
+          {% if row.has_displays() || !row.remotes.is_empty() %}
+          <fieldset class="checks">
+            <legend>What joins with it</legend>
+            {% for display in row.displays %}{% include "enrollment-display.html" %}{% endfor %}
+            {% for remote in row.remotes %}
+            <p><strong>{% if remote.hostname.is_empty() %}{{ remote.relay }}{% else %}{{ remote.hostname }}{% endif %}</strong>
+              over LoRa{% if !remote.hostname.is_empty() %} · {{ remote.relay }}{% endif %}{% if !remote.running.is_empty() %} · {{ remote.running }}{% endif %}</p>
+            {% if let Some(waits) = remote.waits %}<p class="hint">{{ waits }}</p>{% endif %}
+            {% for display in remote.displays %}{% include "enrollment-display.html" %}{% endfor %}
+            {% endfor %}
+            {% if row.has_displays() %}
+            <label class="check"><input type="checkbox" name="displays" value="1" checked>
+              <span>Accept these displays under their names. They get content and the Wi-Fi settings.</span></label>
+            {% endif %}
+          </fieldset>
+          {% endif %}
           <fieldset class="checks">
             <legend>Import from this relay</legend>
             {% if !row.preview.wifi.is_empty() %}
             <label class="check"><input type="checkbox" name="wifi" value="1" checked>
               <span>Wi-Fi profiles · {{ row.preview.wifi|join(", ") }}</span></label>
-            {% endif %}
-            {% if !row.preview.displays.is_empty() %}
-            <label class="check"><input type="checkbox" name="displays" value="1" checked>
-              <span>Display names · {{ row.preview.displays|join(", ") }}</span></label>
             {% endif %}
             <label class="check"><input type="checkbox" name="relay_settings" value="1" checked>
               <span>Relay settings

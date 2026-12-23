@@ -45,8 +45,9 @@ company. The pilot itself is smaller. Use 20 relays and 100 displays as the host
   1. The relay keeps its last working profile set.
   2. It reverts to that set if the new set cannot reach the broker within a bounded time.
   3. It reports the outcome.
-- An emergency repair through the recovery AP is reported to Politburo as a local network override. The despot
-  adopts it into the central settings or replaces it. The staged rule still protects the relay.
+- A local override of the Wi-Fi, made on the relay's page or through the recovery AP, is reported to Politburo. The
+  despot adopts it into the central settings or replaces it. The staged rule protects the relay from both. No other
+  setting and no content can be overridden locally: wrong Wi-Fi is the one thing Politburo cannot repair.
 - When a relay enrolls, it offers its current display names, Wi-Fi profiles, token hashes, time zone, hostname, NTP
   server and OLED timeout. The despot can import
   them as the initial central values.
@@ -93,7 +94,8 @@ publishing for a relay whose reported mark is ahead of Politburo's clock.
 ## Remote relays over LoRa (D13)
 
 - **D13.** A relay paired over LoRa with an enrolled one is enrolled without the despot's approval. The despot trusted
-  the bridge, and pairing takes the admin tokens of both relays. The remote relay gets no credentials, as the bridge
+  the bridge, and pairing takes its admin token and a
+  code from the remote relay's own screen. The remote relay gets no credentials, as the bridge
   has to speak for it anyway. A relay the despot removed must not slip back in, so a pairing carries a mark derived
   from its key, and the relay stays out until the mark changes. The relay keeps its own Wi-Fi, so those
   passwords do not travel over LoRa. LoRa is never a fallback for a relay's own connection.
@@ -105,6 +107,11 @@ publishing for a relay whose reported mark is ahead of Politburo's clock.
 - **D15.** The bridge is updated first. A bridge understands the LoRa packets of its own and earlier versions; a remote
   relay is not expected to understand an older bridge. Politburo holds a remote relay's image back until its bridge
   runs that version.
+- **D16.** Approving a relay accepts the displays it has, and those of the relays behind it. Each was paired by a code
+  read from its screen, each LoRa pairing took a code from the remote relay's, and the form shows them all. Three kinds still wait
+  for the despot: a display paired later on the relay itself, one rejected or removed there before, and one that is
+  approved on another relay. A remote relay the bridge has not heard from is named on the form and joins later; its
+  displays wait too, as nobody has seen them.
 
 ## Relay replacement from backup
 
