@@ -122,6 +122,7 @@ pub struct DisplayRow {
     pub firmware: String,
     pub report: Option<DisplayStatus>,
     pub last_check_in: Option<CheckIn>,
+    pub power: Option<PowerState>,
     pub applied_revision: Option<u64>,
     pub adoption: Option<&'static str>,
     pub stored_current: Option<&'static str>,
@@ -166,6 +167,46 @@ pub struct CheckIn {
     pub age: String,
 }
 
+/// Minutes in the largest whole unit, such as `23 days`.
+fn lasting(minutes: u64) -> String {
+    let (amount, unit) = match minutes {
+        1440.. => (minutes / 1440, "day"),
+        60.. => (minutes / 60, "hour"),
+        _ => (minutes, "minute"),
+    };
+    let plural = if amount == 1 { "" } else { "s" };
+    format!("{amount} {unit}{plural}")
+}
+
+/// A display's power in words, and when it last changed, from displays that tell.
+#[derive(Debug, Serialize)]
+pub struct PowerState {
+    pub text: String,
+    pub battery_since: Option<CheckIn>,
+    /// When the battery was first full after external power last came.
+    pub full: Option<CheckIn>,
+}
+
+fn power_state(report: &DisplayStatus, now_ms: u64) -> Option<PowerState> {
+    use hopaganda_proto::managed::PowerSource;
+    let power = report.power?;
+    let time = |at: Option<u64>| at.and_then(|at| check_in(at, now_ms));
+    let since = report.battery_since_ms.filter(|_| power == PowerSource::Battery);
+    Some(PowerState {
+        text: match (power, since) {
+            (PowerSource::Battery, Some(since)) => {
+                format!("On battery for {}", lasting(now_ms.saturating_sub(since) / 60_000))
+            }
+            (PowerSource::Battery, None) => "On battery".to_owned(),
+            (PowerSource::Charging, _) => "Charging".to_owned(),
+            (PowerSource::Charged, _) => "Charged".to_owned(),
+            (PowerSource::External, _) => "External power, not charging".to_owned(),
+        },
+        battery_since: time(since),
+        full: time(report.full_ms),
+    })
+}
+
 pub(super) fn check_in(observed_ms: u64, now_ms: u64) -> Option<CheckIn> {
     let instant = OffsetDateTime::from_unix_timestamp(i64::try_from(observed_ms / 1000).ok()?).ok()?;
     let date = instant.date();
@@ -173,15 +214,7 @@ pub(super) fn check_in(observed_ms: u64, now_ms: u64) -> Option<CheckIn> {
     let age = match now_ms.checked_sub(observed_ms).map(|ms| ms / 60_000) {
         None => "Ahead of server time".to_owned(),
         Some(0) => "Just now".to_owned(),
-        Some(minutes) => {
-            let (amount, unit) = match minutes {
-                1440.. => (minutes / 1440, "day"),
-                60.. => (minutes / 60, "hour"),
-                _ => (minutes, "minute"),
-            };
-            let plural = if amount == 1 { "" } else { "s" };
-            format!("{amount} {unit}{plural} ago")
-        }
+        Some(minutes) => format!("{} ago", lasting(minutes)),
     };
     Some(CheckIn {
         utc_ms: observed_ms,
@@ -326,6 +359,7 @@ pub fn approved_display_status(
                     .as_ref()
                     .and_then(|report| report.observed_ms)
                     .and_then(|observed| check_in(observed, now_ms)),
+                power: report.as_ref().and_then(|report| power_state(report, now_ms)),
                 adoption: report.as_ref().map(|status| {
                     if status.settings.adopted() {
                         "Adopted"

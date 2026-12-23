@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.0 (2026-12-23)
+
+- Fleet and the relay's page say since when a display runs on battery and when its battery was last full, such as **On
+  battery for 23 days** with both dates. Needs display and relay firmware 2.2.0. Update Politburo first: earlier
+  versions refuse the reports of such displays.
+
 ## 2.1.0 (2026-12-23)
 
 - **Approving a relay accepts its displays too**, under the names they have, and the relays behind it over LoRa with

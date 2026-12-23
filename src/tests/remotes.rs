@@ -433,6 +433,36 @@ async fn pages_show_a_remote_relay_with_its_bridge() {
     assert!(show(899_000).await);
     assert!(!show(300_000).await);
 
+    // On battery, with how long and since when.
+    let day = 86_400_000;
+    let (since, full) = (now - 23 * day - 3_600_000, now - 24 * day);
+    display["power"] = json!("battery");
+    display["observed_ms"] = json!(now - 1_000);
+    let mut fleet = async |fields: serde_json::Value| {
+        display
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        display["observed_ms"] = json!(display["observed_ms"].as_u64().unwrap() + 1);
+        let status: DisplayStatus = serde_json::from_value(display.clone()).unwrap();
+        let payload = managed::encode(&status).unwrap();
+        assert!(
+            site.report(RELAY_B, &format!("display/{DISPLAY}/status"), payload, true)
+                .await
+        );
+        site.page("/fleet").await
+    };
+    assert!(fleet(json!({})).await.contains("<dd>On battery\n"));
+    let page = fleet(json!({"battery_since_ms":since,"full_ms":full})).await;
+    assert!(page.contains("<dd>On battery for 23 days\n"));
+    assert!(
+        page.contains("<small>Since <time datetime") && page.contains(&format!("data-utc-ms=\"{since}\" data-short"))
+    );
+    assert!(page.contains("<small>Last full <time") && page.contains(&format!("data-utc-ms=\"{full}\" data-short")));
+    let page = fleet(json!({"power":"charged"})).await;
+    assert!(page.contains("<dd>Charged\n") && page.contains("<small>Full since <time"));
+    assert!(!page.contains("<small>Since <time datetime"));
+
     site.list(&[]).await;
     assert!(site.page("/fleet").await.contains("No longer paired with its bridge"));
     site.revoke(RELAY_B).await;

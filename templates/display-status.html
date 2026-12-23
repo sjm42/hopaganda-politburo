@@ -22,7 +22,10 @@
             {% if sign.missing %}<span class="badge danger">Missing</span>{% endif %}
           {% else %}Unknown{% endif %}
         </dd>
-        <dt>Power</dt><dd>{% if let Some(report) = sign.report %}{% if let Some(power) = report.power %}{{ crate::pages::wire(power) }}{% else %}Unknown{% endif %}{% else %}Unknown{% endif %}</dd>
+        <dt>Power</dt><dd>{% if let Some(power) = sign.power %}{{ power.text }}
+          {% if let Some(since) = power.battery_since %}<small>Since <time datetime="{{ since.datetime }}" data-utc-ms="{{ since.utc_ms }}" data-short>{{ since.utc }}</time></small>{% endif %}
+          {% if let Some(full) = power.full %}<small>{% if power.text == "Charged" %}Full since{% else %}Last full{% endif %} <time datetime="{{ full.datetime }}" data-utc-ms="{{ full.utc_ms }}" data-short>{{ full.utc }}</time></small>{% endif %}
+          {% else %}Unknown{% endif %}</dd>
         <dt>Battery</dt><dd>
           {% if let Some(report) = sign.report %}{% if let Some(battery_mv) = report.battery_mv %}{{ battery_mv }} mV
           {% else %}Unknown{% endif %}{% else %}Unknown{% endif %}</dd>

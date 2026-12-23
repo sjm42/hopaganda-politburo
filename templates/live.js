@@ -37,7 +37,9 @@ function formatTimes(root) {
     time.title = `${date.toISOString().slice(0, 19).replace("T", " ")} UTC`;
     // Whole seconds; in status tables the date and the time go on separate lines to keep columns narrow.
     const [day, clock] = local(date);
-    if (time.closest(".status-table")) {
+    if ("short" in time.dataset) {
+      time.textContent = `${day} ${clock.slice(0, 5)}`;
+    } else if (time.closest(".status-table")) {
       time.replaceChildren(day, document.createElement("br"), clock);
     } else {
       time.textContent = `${day} ${clock}`;

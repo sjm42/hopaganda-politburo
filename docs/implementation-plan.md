@@ -198,7 +198,7 @@ Use the [local bench runbook](bench.md) for checkout-based integration with RMQT
 
 The Fleet page summarizes each enrolled relay, including broker presence, firmware, delivery and pairings.
 An observed relay status older than three configured heartbeat intervals marks the relay missing.
-Approved display status shows check-in time, power, settings adoption and storage or application of the relay's
+Approved display status shows check-in time, power with how long a display has run on battery, settings adoption and storage or application of the relay's
 reported central revision. A later storage report preserves the last confirmed panel application.
 Relay policy saves report the invalid form field and validate the full MQTT record and inherited BLE settings before
 committing the update.
