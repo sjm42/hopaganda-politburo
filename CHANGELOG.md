@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.0 (2026-12-23)
+
+- Fleet and the relay's page show the LoRa signal of a remote relay in both directions, in dBm and SNR: how its bridge
+  hears it and how it hears the bridge. The second one needs newer firmware on the bridge. Update Politburo first:
+  earlier versions refuse the reports of such a bridge.
+
 ## 2.2.0 (2026-12-23)
 
 - Fleet and the relay's page say since when a display runs on battery and when its battery was last full, such as **On

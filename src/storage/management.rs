@@ -44,8 +44,8 @@ pub use policy::PendingPairing;
 pub use policy::{HOSTNAME_HELP, Policy, field_error};
 pub use remotes::Via;
 pub use reports::{
-    Availability, ContentLabel, Delivery, DisplayRow, FleetGroup, Rollout, approved_display_status, firmware_rollout,
-    version_build,
+    Availability, CheckIn, ContentLabel, Delivery, DisplayRow, FleetGroup, LinkSignals, Rollout,
+    approved_display_status, firmware_rollout, relay_link, version_build,
 };
 pub use revocation::Kick;
 pub use revocation::{Channel, RelayRow};

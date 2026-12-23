@@ -334,6 +334,10 @@ async fn render_relay_with(
         rollout[1].file.as_ref(),
         u64::try_from(crate::storage::now_ms()?)?,
     )?;
+    let link = match &via {
+        Some(_) => crate::storage::relay_link(&status, u64::try_from(now)?)?,
+        None => None,
+    };
     let address = status
         .iter()
         .find(|row| row["topic"] == "status")
@@ -360,6 +364,7 @@ async fn render_relay_with(
         address,
         public_address,
         via,
+        link,
         service,
         sites,
         site_id,

@@ -1954,7 +1954,7 @@ dependencies = [
 
 [[package]]
 name = "hopaganda-politburo"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -1999,7 +1999,7 @@ dependencies = [
 
 [[package]]
 name = "hopaganda-proto"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2008,7 +2008,7 @@ dependencies = [
 
 [[package]]
 name = "hopaganda-relay"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "aes 0.9.4",
  "anyhow",

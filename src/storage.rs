@@ -20,10 +20,10 @@ use crate::{
 mod management;
 pub use management::Kick;
 pub use management::{
-    Availability, BackupRow, COMMAND_TTL_MS, Channel, Collection, ContentLabel, Delivery, DisplayRow, EnrollmentRow,
-    FirmwareEntry, FleetGroup, HOSTNAME_HELP, ImportChoices, MqttIdentity, PairingAttempt, PendingPairing, Policy,
-    RelayRow, Rollout, ServiceAccess, Site, Via, approved_display_status, digest, field_error, firmware_rollout,
-    service_wifi, version_build,
+    Availability, BackupRow, COMMAND_TTL_MS, Channel, CheckIn, Collection, ContentLabel, Delivery, DisplayRow,
+    EnrollmentRow, FirmwareEntry, FleetGroup, HOSTNAME_HELP, ImportChoices, LinkSignals, MqttIdentity, PairingAttempt,
+    PendingPairing, Policy, RelayRow, Rollout, ServiceAccess, Site, Via, approved_display_status, digest, field_error,
+    firmware_rollout, relay_link, service_wifi, version_build,
 };
 
 const MIGRATIONS: &[&str] = &[

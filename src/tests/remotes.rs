@@ -400,7 +400,25 @@ async fn pages_show_a_remote_relay_with_its_bridge() {
     // Asked every five minutes, ten minutes without a report are nothing unusual.
     status["observed_ms"] = json!(now - 590_000);
     status["link"]["interval_s"] = json!(300);
+    let heard = [
+        "Bridge hears it at -97 dBm, SNR 2 dB",
+        "It hears the bridge at -101 dBm, SNR -4 dB",
+    ];
+    let fleet = site.page("/fleet").await;
+    assert!(fleet.contains(heard[0]) && !fleet.contains("It hears the bridge"));
+    status["link"]["remote_rssi_dbm"] = json!(-101);
+    status["link"]["remote_snr_quarters"] = json!(-14);
     report(&status).await;
+    let fleet = site.page("/fleet").await;
+    assert!(heard.iter().all(|text| fleet.contains(text)));
+    let page = site.page(&path).await;
+    assert!(page.contains("the bridge hears it at -97 dBm") && page.contains("the bridge at -101 dBm"));
+    assert!(
+        !site
+            .page(&format!("/manage/relays/{RELAY_A}"))
+            .await
+            .contains("LoRa signal")
+    );
     assert!(!site.page("/fleet").await.contains(">Missing</small>"));
 
     // The relay adds its own Wi-Fi to what displays get, so their settings cannot be compared with these. That it

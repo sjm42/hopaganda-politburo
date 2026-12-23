@@ -3,7 +3,8 @@ use super::policy::PendingPairing;
 use super::*;
 use crate::files::Firmware;
 use hopaganda_proto::managed::{
-    Accepted, ConfigReported, DisplayStatus, FirmwarePackage, PackageStatus, Refused, RelayStatus, WifiSource,
+    Accepted, ConfigReported, DisplayStatus, FirmwarePackage, LinkStatus, PackageStatus, Refused, RelayStatus,
+    WifiSource,
 };
 use serde_json::Value;
 use time::OffsetDateTime;
@@ -52,6 +53,8 @@ pub struct FleetRow {
     /// Approved displays whose panel shows the latest content: none while the relay has not taken it.
     pub up_to_date: usize,
     pub status: Option<RelayStatus>,
+    /// Of a remote relay: the LoRa link to its bridge.
+    pub link: Option<LinkSignals>,
     pub availability: Option<Availability>,
     pub freshness: Option<&'static str>,
     pub delivery: Delivery,
@@ -392,6 +395,33 @@ pub struct Stream {
     pub state: &'static str,
 }
 
+/// How a remote relay and its bridge hear each other over LoRa, in words.
+#[derive(Serialize)]
+pub struct LinkSignals {
+    pub at_bridge: String,
+    /// Bridges up to 2.2.0 do not tell this.
+    pub at_remote: Option<String>,
+}
+
+pub fn link_signals(link: &LinkStatus) -> LinkSignals {
+    let signal =
+        |rssi_dbm: i16, snr_quarters: i8| format!("{rssi_dbm} dBm, SNR {:.0} dB", f32::from(snr_quarters) / 4.0);
+    let remote = link.remote_rssi_dbm.zip(link.remote_snr_quarters);
+    LinkSignals {
+        at_bridge: signal(link.rssi_dbm, link.snr_quarters),
+        at_remote: remote.map(|(rssi_dbm, snr_quarters)| signal(rssi_dbm, snr_quarters)),
+    }
+}
+
+/// The LoRa link in a relay's latest status, and when that was.
+pub fn relay_link(observations: &[Value], now_ms: u64) -> Result<Option<(LinkSignals, Option<CheckIn>)>> {
+    let status: Option<RelayStatus> = reported(observations, "status")?;
+    Ok(status.and_then(|status| {
+        let heard = status.observed_ms.and_then(|at| check_in(at, now_ms));
+        Some((link_signals(&status.link?), heard))
+    }))
+}
+
 fn reported<T: serde::de::DeserializeOwned>(rows: &[Value], topic: &str) -> Result<Option<T>> {
     rows.iter()
         .find(|row| row["topic"] == topic)
@@ -447,6 +477,7 @@ impl Database {
             } else {
                 0
             };
+            let link = link.map(link_signals);
             fleet.entry(relay.site_id).or_default().push(FleetRow {
                 up_to_date,
                 displays,
@@ -456,6 +487,7 @@ impl Database {
                 availability: self.availability(relay.relay, &observations).await?,
                 relay,
                 status,
+                link,
                 freshness,
                 pending,
             });

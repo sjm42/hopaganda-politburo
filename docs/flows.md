@@ -10,6 +10,7 @@ can see and touch the relay and its displays.
 | [Pair a display from Politburo](#pair-a-display-from-politburo) | A new display at a managed relay, the usual way |
 | [Pair a display on the relay's page](#pair-a-display-on-the-relays-page) | A relay on its own, or no way to reach Politburo |
 | [Pair two relays over LoRa](#pair-two-relays-over-lora) | A place without a network |
+| [Check the LoRa signal](#check-the-lora-signal) | To find a good place for a remote relay, or test the range |
 | [A remote relay joins Politburo](#a-remote-relay-joins-politburo) | After LoRa pairing |
 | [Content reaches the panel](#content-reaches-the-panel) | New or changed content |
 | [A display between check-ins](#a-display-between-check-ins) | Battery and USB power |
@@ -141,6 +142,42 @@ sequenceDiagram
 - LoRa is off until you ask for it, because sending without an antenna can damage the radio.
 - The code and the key are never sent over the air. After a wrong code the remote relay shows a new one, three in all.
 - A bridge has up to 8 remote relays, and a remote relay has one bridge.
+
+## Check the LoRa signal
+
+A short press of BOOT on the remote relay measures both directions. It needs no display, network or page.
+
+```mermaid
+sequenceDiagram
+    actor S as Person at the remote relay
+    participant R as Remote relay
+    participant B as Bridge
+    participant P as Politburo
+    S->>R: Press BOOT briefly
+    R-->>S: Asking...
+    R->>B: Ask me now
+    Note over B: measures this
+    B->>R: Check, and how well it heard the relay
+    Note over R: measures this
+    R-->>S: Both signals, or No answer after three tries
+    R->>B: Answer, and how well it heard the bridge
+    B->>P: Both signals, if managed
+```
+
+The screen then shows, for example:
+
+```text
+LoRa 334455  dBm  SNR
+Here now     -97    4
+Home now    -101    1
+```
+
+- **Here** is how the relay hears its bridge, **Home** how the bridge hears the relay. The lower SNR sets the range:
+  above 5 dB is solid, below 0 dB expect repeats, and at about −10 dB the link ends.
+- Between presses the bridge asks every 5 minutes by default. **Home** is then from the contact before, as its age says.
+- After **No answer** the last values stay, with their age.
+- Pressed on the bridge, BOOT asks all its remote relays.
+- For a range test, take the relay with its LoRa antenna and a power bank along, and press BOOT at each place.
 
 ## A remote relay joins Politburo
 

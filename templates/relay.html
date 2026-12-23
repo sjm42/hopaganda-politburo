@@ -13,7 +13,12 @@
         </p>{% endif %}
         {% if let Some(via) = via %}<p class="hint">Remote relay over LoRa through
           <a href="/manage/relays/{{ via.bridge }}">{{ via.name() }}</a>{% if !via.listed %}, which is no longer paired with it{% endif %}.
-          Its own Wi-Fi, if any, is set on the relay itself.</p>{% endif %}
+          Its own Wi-Fi, if any, is set on the relay itself.</p>
+          {% if let Some((link, heard)) = link %}<p class="hint">LoRa signal: the bridge hears it at {{ link.at_bridge }}{% if let Some(signal) = link.at_remote %},
+          and it hears the bridge at {{ signal }}{% endif %}.
+          {% if let Some(heard) = heard %}Last contact <time datetime="{{ heard.datetime }}" data-utc-ms="{{ heard.utc_ms }}" data-short>{{ heard.utc }}</time>.{% endif %}
+          A short press of BOOT on the relay measures it now.</p>{% endif %}
+        {% endif %}
       </div>
       <nav class="section-links" aria-label="On this page">
         <a href="#site">Site</a>

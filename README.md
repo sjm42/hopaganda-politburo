@@ -10,7 +10,8 @@ they behave from one web page. Start with the [project introduction](https://git
 **Devices**
 - **One approval** enrolls a relay with its displays and the remote relays behind it, after comparing a six-digit code.
 - **Pair displays from the browser:** type the code from the sign, and it is paired, named and approved.
-- **Remote relays over LoRa** are managed like any other, each with its own content, settings and displays.
+- **Remote relays over LoRa** are managed like any other, each with its own content, settings and displays. Their signal
+  shows in both directions.
 - **Revoke a lost relay** at once. The revocation survives a database restore.
 
 **Content and settings**

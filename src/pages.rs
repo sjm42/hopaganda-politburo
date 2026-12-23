@@ -13,8 +13,8 @@ use serde::Serialize;
 use crate::{
     files::Firmware,
     storage::{
-        Availability, BackupRow, ContentEntry, ContentLabel, Delivery, DisplayRow, EnrollmentRow, FirmwareEntry,
-        FleetGroup, PendingPairing, RelayRow, Rollout, ServiceAccess, Site, Via,
+        Availability, BackupRow, CheckIn, ContentEntry, ContentLabel, Delivery, DisplayRow, EnrollmentRow,
+        FirmwareEntry, FleetGroup, LinkSignals, PendingPairing, RelayRow, Rollout, ServiceAccess, Site, Via,
     },
 };
 
@@ -170,6 +170,8 @@ pub struct RelayPage {
     pub public_address: Option<String>,
     /// The bridge of a remote relay, which has its own Wi-Fi.
     pub via: Option<Via>,
+    /// How the two hear each other, and when they last did.
+    pub link: Option<(LinkSignals, Option<CheckIn>)>,
     pub service: ServiceAccess,
     pub sites: Vec<Site>,
     pub site_id: Option<i64>,

@@ -32,6 +32,8 @@ heard from yet** there, or paired with a bridge that was enrolled before, wait f
 - Its backups arrive over LoRa, about 15 minutes after the last change.
 - Changes take seconds, longer over a weak link. Its status is as old as the bridge's checks, every 5 minutes by
   default.
+- Fleet and its page show the LoRa signal both ways: how the bridge hears it, and how it hears the bridge. A short press
+  of BOOT on either relay [measures it now](flows.md#check-the-lora-signal).
 - While the bridge is offline or revoked, the remote relay counts as offline and shows its last content.
 - To remove it, use **Revoke access** on its page. It keeps its last content and does not come back until both relays
   are paired anew with another key. If the pairing merely ends at the bridge, Fleet says **No longer paired with its
