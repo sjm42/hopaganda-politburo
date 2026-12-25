@@ -177,9 +177,9 @@ credential digests persist. [Shared device API](https://github.com/sjm42/hopagan
 The despot opens the window, compares the relay code and device certificate fingerprint, selects imports,
 and approves or rejects on `/manage`. Imported display rows remain pending until approved. Declining Wi-Fi
 import creates an editable policy draft if no Wi-Fi is available. Politburo issues its first config when the
-despot supplies valid profiles. Only approved names appear on the retained display list. A rename or approval
-advances the display list revision independently of settings. Settings and relay observations are available
-on the relay's operator page.
+despot supplies valid profiles. The retained display list includes approved names and their BLE bond marks.
+A display paired again awaits approval for its new bond. A rename, approval or withdrawal advances the display
+list revision independently of settings. Settings and relay observations are available on the relay's operator page.
 
 Config and display lists use separate retained QoS 1 streams. Each transaction stores the exact published bytes
 with the issued revision. A broker acknowledgement clears only the matching outbox generation. Relay and
@@ -199,6 +199,11 @@ the relay. A remote relay's credential digests are random, so nobody can sign in
 callback grants an active bridge the topics of its active, listed remote relays at each operation. Revoking a remote
 relay disconnects its bridge once, which connects again and learns of the removal. A revoked relay can regain its
 identity through direct enrollment with fresh despot approval.
+
+Each bridge can hold eight unrevoked remote relay enrollments. Politburo checks the limit when a bridge enrolls a
+relay or takes over an existing enrollment. Unlisted enrollments still count. Revocation frees a slot while preserving
+the relay's history. On upgrade, a bridge already over the limit keeps its enrolled relays and needs room before it
+can take on another.
 
 The bridge uploads a remote relay's backups under that relay's ID. A remote relay fetches firmware itself, over its own
 Wi-Fi or the Service Wi-Fi, with a token that Politburo makes for it and puts in its config. The token opens the firmware

@@ -105,6 +105,7 @@ impl Site {
     async fn submit(&self, relay: DeviceId) -> Response {
         let pairing = PairingRequest {
             display: DISPLAY,
+            bond: None,
             model: "E1002".into(),
             firmware: "1.5.2".into(),
             build: None,
@@ -315,6 +316,89 @@ async fn a_revoked_remote_relay_requires_its_own_approved_enrollment() {
     assert_eq!(mqtt_login(&site.callbacks, &own).await, "allow");
     assert_eq!(site.list(&[new_pairing]).await, [RemoteState::Elsewhere]);
     assert!(!site.acl(RELAY_A, "2", topic).await);
+}
+
+#[tokio::test]
+async fn bridge_capacity_counts_unlisted_relays_until_the_operator_revokes_one() {
+    let site = Site::new().await;
+    let remote = |n| link(DeviceId([0x02, 0x11, 0x22, 0x88, 0x44, n]), 1);
+    for n in 1..=managed::MAX_REMOTES as u8 {
+        assert_eq!(states(site.enroll(remote(n)).await).await, [RemoteState::Enrolled]);
+    }
+    assert!(site.list(&[]).await.is_empty());
+    assert_eq!(states(site.enroll(remote(1)).await).await, [RemoteState::Enrolled]);
+    let next = remote(managed::MAX_REMOTES as u8 + 1);
+    device_error(
+        site.enroll(next).await,
+        StatusCode::TOO_MANY_REQUESTS,
+        ErrorCode::RateLimited,
+    )
+    .await;
+    assert_eq!(site.list(&[next]).await, [RemoteState::Unknown]);
+
+    let other = enrolled(&site.store, &site.api, &broker_access(), RELAY_B, 76).await;
+    let moving = remote(managed::MAX_REMOTES as u8 + 2);
+    let claim = RemoteEnrollment {
+        link: moving,
+        details: details(),
+    };
+    let enrolled = device_json(&site.api, "remotes/enroll", Some(&other.device_token), &claim).await;
+    assert_eq!(states(enrolled).await, [RemoteState::Enrolled]);
+    let unlisted = device_json(&site.api, "remotes", Some(&other.device_token), &RemoteList::default()).await;
+    assert!(states(unlisted).await.is_empty());
+    assert_eq!(site.list(&[moving]).await, [RemoteState::Elsewhere]);
+    assert_eq!(states(site.enroll(moving).await).await, [RemoteState::Elsewhere]);
+
+    let relay = remote(1).relay.to_string();
+    let path = format!("/manage/relays/{relay}/revoke");
+    let form = [("confirm", relay.as_str()), ("reason", "Planned retirement")];
+    assert_eq!(site.submit_form(&path, &form).await.status(), StatusCode::SEE_OTHER);
+    assert_eq!(states(site.enroll(next).await).await, [RemoteState::Enrolled]);
+    assert_eq!(
+        site.list(&[remote(1), next]).await,
+        [RemoteState::Removed, RemoteState::Enrolled]
+    );
+}
+
+#[tokio::test]
+async fn display_decisions_and_publications_follow_the_current_bond() {
+    let site = Site::new().await;
+    let pairing = |bond| PairingRequest {
+        display: DISPLAY,
+        bond: Some(bond),
+        model: "E1002".into(),
+        firmware: "1.5.2".into(),
+        build: None,
+        name: "quay".into(),
+        request: None,
+    };
+    let path = format!("/manage/relays/{RELAY_A}/displays/{DISPLAY}");
+    let old = pairing(PairingMark([1; 8]));
+    let current = pairing(PairingMark([2; 8]));
+    let decide = async |bond: &str| {
+        site.submit_form(&path, &[("name", "quay"), ("decision", "approve"), ("bond", bond)])
+            .await
+            .status()
+    };
+    let reported = async |pairing: &PairingRequest| {
+        value::<PairingReply>(site.post("displays/pending", pairing).await)
+            .await
+            .state
+    };
+    assert_eq!(reported(&old).await, Decision::Pending);
+    assert_eq!(decide(&old.bond.unwrap().to_string()).await, StatusCode::SEE_OTHER);
+    let approved: RelayDisplays = stream(&site.published(RELAY_A).await, "displays");
+    assert_eq!(approved.displays[0].bond, old.bond);
+
+    assert_eq!(reported(&current).await, Decision::Pending);
+    let withdrawn: RelayDisplays = stream(&site.published(RELAY_A).await, "displays");
+    assert!(withdrawn.displays.is_empty());
+    assert_eq!(decide(&old.bond.unwrap().to_string()).await, StatusCode::CONFLICT);
+    assert_eq!(reported(&current).await, Decision::Pending);
+    assert_eq!(decide(&current.bond.unwrap().to_string()).await, StatusCode::SEE_OTHER);
+    let approved: RelayDisplays = stream(&site.published(RELAY_A).await, "displays");
+    assert_eq!(approved.displays[0].bond, current.bond);
+    assert_eq!(reported(&current).await, Decision::Approved);
 }
 
 #[tokio::test]
@@ -703,6 +787,7 @@ async fn a_bridge_brings_the_backups_of_its_remote_relays() {
 fn import(display: DeviceId, name: &str) -> DisplayImport {
     DisplayImport {
         display,
+        bond: None,
         name: name.into(),
         model: "E1002".into(),
         firmware: "2.0.0".into(),
@@ -735,6 +820,7 @@ async fn approving_a_bridge_accepts_its_whole_chain() {
     // Relay A has a sign that the new chain also claims.
     let taken = PairingRequest {
         display: sign(9),
+        bond: None,
         model: "E1002".into(),
         firmware: "2.0.0".into(),
         build: None,

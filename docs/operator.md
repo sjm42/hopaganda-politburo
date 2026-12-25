@@ -36,8 +36,8 @@ heard from yet** there, or paired with a bridge that was enrolled before, wait f
   of BOOT on either relay [measures it now](flows.md#check-the-lora-signal).
 - While the bridge is offline or revoked, the remote relay counts as offline and shows its last content.
 - To remove it, use **Revoke access** on its page. It keeps its last content. To restore that identity, enroll the
-  relay directly over Wi-Fi and approve it in Politburo. If the pairing merely ends at the bridge, Fleet says
-  **No longer paired with its bridge**.
+  relay directly over Wi-Fi and approve it in Politburo. Each bridge has eight enrollment slots. A relay still
+  occupies a slot when Fleet says **No longer paired with its bridge**. Revoking the relay frees the slot.
 
 [What the relays do](https://github.com/sjm42/hopaganda-proto/blob/master/docs/enrollment.md#remote-relays-over-lora)
 

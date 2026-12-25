@@ -23,6 +23,7 @@ struct Durable {
     bonds: BTreeMap<String, Vec<u8>>,
     identity: Option<DeviceId>,
     uploaded_backup: Option<[u8; 32]>,
+    salts: u8,
 }
 
 #[derive(Clone, Default)]
@@ -44,7 +45,15 @@ impl Store for Memory {
     }
 
     fn salt(&mut self) -> [u8; 16] {
-        [0x51; 16] // Fictional and deterministic. The simulator never handles operational tokens.
+        let mut state = self.0.lock().unwrap();
+        state.salts = state.salts.wrapping_add(1);
+        [state.salts; 16]
+    }
+
+    fn display_bond(&self, address: Address) -> Option<hopaganda_proto::managed::Fingerprint> {
+        self.digest(&address.bytes)
+            .ok()
+            .map(hopaganda_proto::managed::Fingerprint)
     }
 
     fn bonds(&self) -> hopaganda_relay::Result<Vec<(String, Vec<u8>)>> {

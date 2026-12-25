@@ -58,6 +58,27 @@ pub(super) async fn waits_for_bridge(
 }
 
 impl Database {
+    /// Unlisted relays still occupy a slot. The revocation journal frees a slot as soon as the despot revokes it.
+    async fn bridge_has_room(&self, bridge: DeviceId) -> Result<bool> {
+        let mut rows = self
+            .connection
+            .query(
+                "SELECT relay_id FROM managed_relays WHERE via_relay=?1 AND epoch=0",
+                [bridge.to_string()],
+            )
+            .await?;
+        let mut enrolled = 0;
+        while let Some(row) = rows.next().await? {
+            if self.journal.permitted(row.get::<String>(0)?.parse()?, 0) {
+                enrolled += 1;
+                if enrolled == managed::MAX_REMOTES {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
     /// The bridge has to be updated before the remote relay gets its image.
     pub async fn image_waits(&self, relay: DeviceId, image: Option<FirmwarePackage>) -> Result<bool> {
         waits_for_bridge(&self.connection, relay, image).await
@@ -174,7 +195,7 @@ impl Database {
             return only(RemoteState::Elsewhere);
         };
         let listed = row.get::<i64>(3)? != 0;
-        if via != bridge && listed && self.mqtt_active(via).await? {
+        if via != bridge && ((listed && self.mqtt_active(via).await?) || !self.bridge_has_room(bridge).await?) {
             return only(RemoteState::Elsewhere);
         }
         Ok((RemoteState::Enrolled, Some(via), same_pairing && listed))
@@ -255,6 +276,10 @@ impl Database {
         }
         if state != RemoteState::Unknown {
             return Ok(reply(state));
+        }
+        // The database owner serializes enrollment and reassignment with this count.
+        if !self.bridge_has_room(bridge).await? {
+            return Err(Error::RateLimit);
         }
         let choices = ImportChoices {
             wifi: false,

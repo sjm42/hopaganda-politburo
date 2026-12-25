@@ -239,8 +239,9 @@ pub(super) async fn accept_imported(
         let display = entry.display.to_string();
         let pending = first(
             conn,
-            "SELECT 1 FROM pairings WHERE relay_id=?1 AND display_id=?2 AND decision='pending' AND retired_ms IS NULL",
-            params![key.clone(), display.clone()],
+            "SELECT 1 FROM pairings WHERE relay_id=?1 AND display_id=?2 AND decision='pending'
+                AND retired_ms IS NULL AND bond IS ?3",
+            params![key.clone(), display.clone(), entry.bond.map(|mark| mark.to_string())],
         )
         .await?
         .is_some();

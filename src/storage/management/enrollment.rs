@@ -244,14 +244,15 @@ pub(super) async fn import_displays(
         }
         added += usize::try_from(
             tx.execute(
-                "INSERT INTO pairings (relay_id,display_id,model,firmware,build,name,decision)
-             VALUES (?1, ?2, ?3, ?4, NULL, ?5, 'pending') ON CONFLICT(relay_id,display_id) DO NOTHING",
+                "INSERT INTO pairings (relay_id,display_id,model,firmware,build,name,decision,bond)
+             VALUES (?1, ?2, ?3, ?4, NULL, ?5, 'pending', ?6) ON CONFLICT(relay_id,display_id) DO NOTHING",
                 params![
                     relay.clone(),
                     entry.display.to_string(),
                     entry.model.clone(),
                     entry.firmware.clone(),
-                    entry.name.clone()
+                    entry.name.clone(),
+                    entry.bond.map(|mark| mark.to_string())
                 ],
             )
             .await?,

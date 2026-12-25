@@ -55,6 +55,7 @@ pub(super) fn enrollment(relay: DeviceId, seed: u8) -> EnrollmentRequest {
         import: Import {
             displays: vec![managed::DisplayImport {
                 display: DISPLAY,
+                bond: None,
                 name: "workshop".into(),
                 model: "E1002".into(),
                 firmware: "1.2.0".into(),
@@ -524,7 +525,7 @@ async fn policy_form_rejects_invalid_fields_and_publishes_only_valid_records() {
     let name = "w".repeat(hopaganda_proto::settings::MAX_HOSTNAME_BYTES);
     let approved_name = name.clone();
     store
-        .call(move |db| Box::pin(db.decide_pairing(RELAY_A, DISPLAY, true, approved_name)))
+        .call(move |db| Box::pin(db.decide_pairing(RELAY_A, DISPLAY, None, true, approved_name)))
         .await
         .unwrap();
     managed::decode::<RelayDisplays>(&publication(&store, "displays").await)
@@ -681,6 +682,7 @@ async fn pairings_publish_independently_and_fenced_relay_stops() {
     assert!(empty.displays.is_empty());
     let pairing = |display| PairingRequest {
         display,
+        bond: None,
         model: "E1002".into(),
         firmware: "1.2.0".into(),
         name: "workshop".into(),
@@ -1815,7 +1817,7 @@ async fn display_deadline_follows_confirmed_policy_until_adoption_and_retirement
     let credentials = enrolled(&store, &api, &broker, RELAY_A, 33).await;
     application_policy(&store, 1).await;
     store
-        .call(|db| Box::pin(db.decide_pairing(RELAY_A, DISPLAY, true, "workshop".into())))
+        .call(|db| Box::pin(db.decide_pairing(RELAY_A, DISPLAY, None, true, "workshop".into())))
         .await
         .unwrap();
     publication(&store, "displays").await;
@@ -1929,6 +1931,7 @@ async fn display_deadline_follows_confirmed_policy_until_adoption_and_retirement
     assert!(super::next(&store).await.is_none());
     let pending = PairingRequest {
         display: DISPLAY,
+        bond: None,
         model: "E1002".into(),
         firmware: "1.0.0".into(),
         build: None,
@@ -1968,7 +1971,7 @@ async fn display_status_preserves_application_and_checks_identity_and_revision()
         .await
         .unwrap();
     store
-        .call(|db| Box::pin(db.decide_pairing(RELAY_A, DISPLAY, true, "workshop".into())))
+        .call(|db| Box::pin(db.decide_pairing(RELAY_A, DISPLAY, None, true, "workshop".into())))
         .await
         .unwrap();
     let content = super::create(&store, "Display status", "First fictional frame").await;
@@ -2120,7 +2123,7 @@ async fn managed_reports_keep_observed_times_and_check_scope() {
     enrolled(&store, &api, &broker, RELAY_A, 16).await;
     let (config, _) = application_policy(&store, 1).await;
     store
-        .call(|db| Box::pin(db.decide_pairing(RELAY_A, DISPLAY, true, "workshop".into())))
+        .call(|db| Box::pin(db.decide_pairing(RELAY_A, DISPLAY, None, true, "workshop".into())))
         .await
         .unwrap();
     let displays: RelayDisplays = managed::decode(&publication(&store, "displays").await).unwrap();
@@ -2426,6 +2429,7 @@ async fn despot_pairs_a_display_by_code_and_its_submission_is_approved_once() {
     let submit = async |display, request: Option<u64>, name: &str| {
         let pairing = PairingRequest {
             display,
+            bond: None,
             model: "E1002".into(),
             firmware: "1.3.0".into(),
             build: None,
@@ -2543,6 +2547,7 @@ async fn despot_pairs_a_display_by_code_and_its_submission_is_approved_once() {
         displays.displays,
         [ApprovedDisplay {
             display: DISPLAY,
+            bond: None,
             name: "entrance".into()
         }]
     );

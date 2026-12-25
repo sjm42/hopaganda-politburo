@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.4.0 (2026-12-25)
+
+- Display approvals follow the current BLE bond. A replacement bond withdraws the previous approval and requires
+  a fresh decision. Update Politburo before the relays.
+- Each bridge can hold eight unrevoked remote relay enrollments, including relays it no longer lists. **Revoke
+  access** frees a slot. Restoring a revoked identity requires direct enrollment and fresh operator approval.
+- Backup history has a configurable 16 MiB quota per relay. The same quota applies to each bridge's total uploads.
+  A rejected upload leaves the latest stored backup available.
+
 ## 2.3.0 (2026-12-23)
 
 - Fleet and the relay's page show the LoRa signal of a remote relay in both directions, in dBm and SNR: how its bridge

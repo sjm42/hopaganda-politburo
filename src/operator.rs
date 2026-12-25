@@ -731,6 +731,7 @@ async fn hash_token(text: String, field: &'static str) -> Result<Option<TokenHas
 #[derive(Deserialize)]
 struct Pairing {
     csrf: String,
+    bond: Option<String>,
     name: String,
     decision: String,
 }
@@ -754,7 +755,7 @@ async fn pairing(
         return Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response());
     }
     app.storage
-        .call(move |db| Box::pin(db.decide_pairing(id, display, approve, form.name)))
+        .call(move |db| Box::pin(db.decide_pairing(id, display, form.bond, approve, form.name)))
         .await?;
     Ok(relay_redirect(id).into_response())
 }

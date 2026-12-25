@@ -302,6 +302,7 @@
         {% if display.decision != "retired" %}
         <form class="compact-form" method="post" action="/manage/relays/{{ id }}/displays/{{ display.display }}">
           <input type="hidden" name="csrf" value="{{ chrome.csrf }}">
+          {% if let Some(bond) = display.bond %}<input type="hidden" name="bond" value="{{ bond }}">{% endif %}
           <label>Name
             <input name="name" maxlength="{{ max_hostname_bytes }}" title="{{ hostname_help }}"
               {% if display.decision != "rejected" %}data-device-name{% endif %} value="{{ display.name }}"
@@ -391,6 +392,7 @@
     </section>
     <section class="panel danger-panel" aria-labelledby="revoke-title">
       <h2 id="revoke-title">Revoke access</h2>
+      {% if via.is_some() %}<p class="hint">Revoking this remote relay frees one enrollment slot on its bridge.</p>{% endif %}
       <form class="stack" method="post" action="/manage/relays/{{ id }}/revoke">
         <input type="hidden" name="csrf" value="{{ chrome.csrf }}">
         <label>Confirm relay ID <input name="confirm" required></label>

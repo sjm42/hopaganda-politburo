@@ -156,6 +156,7 @@ fn policy_record_error(error: Error) -> Error {
 #[derive(Clone, Debug, Serialize)]
 pub struct PendingPairing {
     pub display: DeviceId,
+    pub bond: Option<String>,
     pub model: String,
     pub firmware: String,
     pub name: String,
@@ -177,16 +178,26 @@ impl Database {
                 .map(|name| (number, name)),
             None => None,
         };
+        let bond = request.bond.map(|mark| mark.to_string());
         let row = first(
             &tx,
-            "SELECT decision FROM pairings WHERE relay_id=?1 AND display_id=?2",
+            "SELECT decision,bond FROM pairings WHERE relay_id=?1 AND display_id=?2",
             params![relay.clone(), key.clone()],
         )
         .await?;
+        let mut was_approved = false;
+        let mut needs_slot = row.is_none();
         if let Some(row) = row {
             let status = row.get::<String>(0)?;
+            let previous = row.get::<Option<String>>(1)?;
+            if bond.is_none() && previous.is_some() {
+                // An older request cannot replace a bond-aware decision.
+                return Ok(Decision::Pending);
+            }
+            was_approved = status == "approved";
+            needs_slot = status == "rejected";
             match status.as_str() {
-                "approved" => {
+                "approved" if previous == bond => {
                     if let Some((number, _)) = claimed {
                         tx.execute(
                             "UPDATE pairing_requests SET state='approved', display_id=?2, updated_ms=?3 WHERE id=?1",
@@ -200,7 +211,8 @@ impl Database {
                 "rejected" if claimed.is_none() => return Ok(Decision::Rejected),
                 _ => {}
             }
-        } else {
+        }
+        if needs_slot {
             let count: i64 = required(
                 &tx,
                 "SELECT COUNT(*) FROM pairings WHERE relay_id=?1 AND decision!='rejected'",
@@ -213,10 +225,19 @@ impl Database {
             }
         }
         tx.execute(
-            "INSERT INTO pairings (relay_id,display_id,model,firmware,build,name,decision) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending')
+            "INSERT INTO pairings (relay_id,display_id,model,firmware,build,name,decision,bond)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7)
              ON CONFLICT(relay_id,display_id) DO UPDATE SET model=excluded.model, firmware=excluded.firmware,
-               build=excluded.build, name=excluded.name",
-            params![relay, key.clone(), request.model, request.firmware, request.build, request.name.clone()],
+               build=excluded.build, name=excluded.name, decision='pending', bond=excluded.bond, retired_ms=NULL",
+            params![
+                relay,
+                key.clone(),
+                request.model,
+                request.firmware,
+                request.build,
+                request.name.clone(),
+                bond
+            ],
         )
         .await?;
         let mut decision = Decision::Pending;
@@ -224,6 +245,8 @@ impl Database {
             && super::pairing::approve_claimed(&tx, id, &key, number, [&name, &request.name], now).await?
         {
             decision = Decision::Approved;
+        } else if was_approved {
+            publish_displays(&tx, id, now).await?;
         }
         tx.commit().await?;
         Ok(decision)
@@ -387,18 +410,30 @@ impl Database {
         Ok(())
     }
 
-    pub async fn decide_pairing(&self, id: DeviceId, display: DeviceId, approve: bool, name: String) -> Result<()> {
+    pub async fn decide_pairing(
+        &self,
+        id: DeviceId,
+        display: DeviceId,
+        bond: Option<String>,
+        approve: bool,
+        name: String,
+    ) -> Result<()> {
         let tx = self.connection.unchecked_transaction().await?;
         let relay = id.to_string();
         let display = display.to_string();
         let current = required(
             &tx,
-            "SELECT decision, name, retired_ms FROM pairings WHERE relay_id=?1 AND display_id=?2",
+            "SELECT decision, name, retired_ms, bond FROM pairings WHERE relay_id=?1 AND display_id=?2",
             params![relay.clone(), display.clone()],
         )
         .await?;
         if current.get::<Option<i64>>(2)?.is_some() {
             return Err(Error::Invalid("display is retired"));
+        }
+        if current.get::<Option<String>>(3)? != bond {
+            return Err(Error::Conflict(
+                "the display's BLE bond changed. Reload the page before deciding",
+            ));
         }
         let was_approved = current.get::<String>(0)? == "approved";
         let decision = if approve { "approved" } else { "rejected" };
@@ -456,7 +491,7 @@ async fn pairings(conn: &Connection, id: DeviceId) -> Result<Vec<PendingPairing>
     let mut rows = conn
         .query(
             "SELECT display_id, model, firmware, name,
-                CASE WHEN retired_ms IS NULL THEN decision ELSE 'retired' END
+                CASE WHEN retired_ms IS NULL THEN decision ELSE 'retired' END, bond
                 FROM pairings WHERE relay_id=?1 ORDER BY display_id",
             [id.to_string()],
         )
@@ -469,6 +504,7 @@ async fn pairings(conn: &Connection, id: DeviceId) -> Result<Vec<PendingPairing>
             firmware: row.get(2)?,
             name: row.get(3)?,
             decision: row.get(4)?,
+            bond: row.get(5)?,
         });
     }
     Ok(entries)
@@ -543,11 +579,14 @@ pub(super) async fn publish_displays(conn: &Connection, id: DeviceId, at: i64) -
         .await?
         .into_iter()
         .filter(|d| d.decision == "approved")
-        .map(|d| ApprovedDisplay {
-            display: d.display,
-            name: d.name,
+        .map(|d| -> Result<_> {
+            Ok(ApprovedDisplay {
+                display: d.display,
+                bond: d.bond.as_deref().map(str::parse).transpose()?,
+                name: d.name,
+            })
         })
-        .collect();
+        .collect::<Result<_>>()?;
     let revision = stream_revision(conn, id, "displays", at).await?;
     let bytes = managed::encode(&RelayDisplays {
         v: managed::VERSION,
