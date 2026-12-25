@@ -24,7 +24,7 @@ use crate::{
     broker::{self, CentralAccount},
     device::Api,
     mqtt,
-    storage::Storage,
+    storage::{DEFAULT_BACKUP_QUOTA_BYTES, Storage},
 };
 
 const DISPLAY: DeviceId = DeviceId([0x02, 0x11, 0x22, 0x33, 0x44, 0x57]);
@@ -63,8 +63,12 @@ fn details() -> RemoteDetails {
 
 impl Site {
     async fn new() -> Self {
+        Self::with_backup_quota(DEFAULT_BACKUP_QUOTA_BYTES).await
+    }
+
+    async fn with_backup_quota(quota: i64) -> Self {
         let state = tempdir().unwrap();
-        let (store, _) = Storage::open(state.path(), false).await.unwrap();
+        let (store, _) = Storage::open_configured(state.path(), None, quota).await.unwrap();
         let broker = broker_access();
         let api = Api::new(store.clone(), broker.clone()).router();
         let bridge = enrolled(&store, &api, &broker, RELAY_A, 71).await;
@@ -266,39 +270,51 @@ async fn an_enrolled_bridge_enrolls_its_remote_relay() {
 }
 
 #[tokio::test]
-async fn a_removed_remote_relay_stays_out_until_it_is_paired_again() {
+async fn a_revoked_remote_relay_requires_its_own_approved_enrollment() {
+    const OTHER_BRIDGE: DeviceId = DeviceId([0x02, 0x11, 0x22, 0x33, 0x44, 0x78]);
     let site = Site::new().await;
+    let broker = broker_access();
     let pairing = link(RELAY_B, 1);
-    site.enroll(pairing).await;
+    let topic = format!("{RELAY_B}/status");
+    assert_eq!(states(site.enroll(pairing).await).await, [RemoteState::Enrolled]);
+    assert!(site.acl(RELAY_A, "2", topic.clone()).await);
     site.revoke(RELAY_B).await;
-    assert!(!site.acl(RELAY_A, "2", format!("{RELAY_B}/status")).await);
-    // Paired again too early: the bridge's old session has to end first.
-    device_error(
-        site.enroll(link(RELAY_B, 2)).await,
-        StatusCode::SERVICE_UNAVAILABLE,
-        ErrorCode::Unavailable,
-    )
-    .await;
+    assert!(!site.acl(RELAY_A, "2", topic.clone()).await);
+    let new_pairing = link(RELAY_B, 2);
+    assert_eq!(states(site.enroll(new_pairing).await).await, [RemoteState::Removed]);
     assert_eq!(site.kicks().await, [RELAY_A]);
     assert_eq!(site.list(&[pairing]).await, [RemoteState::Removed]);
     assert_eq!(states(site.enroll(pairing).await).await, [RemoteState::Removed]);
-    assert_eq!(site.list(&[link(RELAY_B, 2)]).await, [RemoteState::Unknown]);
-    assert_eq!(
-        states(site.enroll(link(RELAY_B, 2)).await).await,
-        [RemoteState::Enrolled]
-    );
-    assert!(site.acl(RELAY_A, "2", format!("{RELAY_B}/status")).await);
+    assert_eq!(site.list(&[new_pairing]).await, [RemoteState::Removed]);
+    assert_eq!(states(site.enroll(new_pairing).await).await, [RemoteState::Removed]);
+    assert!(!site.acl(RELAY_A, "2", topic.clone()).await);
 
-    // Without its bridge the relay is out of reach, but stays enrolled.
-    site.revoke(RELAY_A).await;
-    assert!(!site.acl(RELAY_A, "2", format!("{RELAY_B}/status")).await);
-    let list = RemoteList::default();
-    device_error(
-        site.post("remotes", &list).await,
-        StatusCode::UNAUTHORIZED,
-        ErrorCode::Unauthorized,
-    )
-    .await;
+    // Approval of another bridge also leaves the revoked identity out of its chain.
+    let mut other = enrollment(OTHER_BRIDGE, 78);
+    other.remotes = vec![offer(RELAY_B, Vec::new())];
+    site.store
+        .call(|db| Box::pin(async move { db.open_enrollment() }))
+        .await
+        .unwrap();
+    assert_eq!(
+        device_json(&site.api, "enrollments", None, &other).await.status(),
+        StatusCode::ACCEPTED
+    );
+    decide(&site.store, &other, &broker, true, true).await;
+    let other = collected(&site.api, &other.session).await;
+    assert_eq!(confirm(&site.api, &other).await.status(), StatusCode::NO_CONTENT);
+    let claim = RemoteEnrollment {
+        link: new_pairing,
+        details: details(),
+    };
+    let answer = device_json(&site.api, "remotes/enroll", Some(&other.device_token), &claim).await;
+    assert_eq!(states(answer).await, [RemoteState::Removed]);
+    assert!(!site.acl(OTHER_BRIDGE, "2", topic.clone()).await);
+
+    let own = enrolled(&site.store, &site.api, &broker, RELAY_B, 79).await;
+    assert_eq!(mqtt_login(&site.callbacks, &own).await, "allow");
+    assert_eq!(site.list(&[new_pairing]).await, [RemoteState::Elsewhere]);
+    assert!(!site.acl(RELAY_A, "2", topic).await);
 }
 
 #[tokio::test]
@@ -644,10 +660,14 @@ async fn remote_relays_fetch_firmware_over_the_service_wifi() {
 
 #[tokio::test]
 async fn a_bridge_brings_the_backups_of_its_remote_relays() {
-    let site = Site::new().await;
+    const OTHER_REMOTE: DeviceId = DeviceId([0x02, 0x11, 0x22, 0x33, 0x44, 0x75]);
+    let site = Site::with_backup_quota(managed::MAX_ARCHIVE_BYTES as i64).await;
     site.enroll(link(RELAY_B, 1)).await;
     let put = async |relay: DeviceId, device: DeviceId| {
-        let archive = json!({"state":{"device":device,"firmware":"2.0.0","schema":1}}).to_string();
+        let mut archive = json!({"state":{"device":device,"firmware":"2.0.0","schema":1}})
+            .to_string()
+            .into_bytes();
+        archive.resize(managed::MAX_ARCHIVE_BYTES, b' ');
         let digest = {
             use base64::Engine;
             use sha2::Digest;
@@ -671,6 +691,13 @@ async fn a_bridge_brings_the_backups_of_its_remote_relays() {
     assert!(page.contains("Download archive"));
     site.list(&[]).await;
     assert_eq!(put(RELAY_B, RELAY_B).await, StatusCode::NOT_FOUND);
+
+    // The bridge is still charged for its earlier upload after the remote pairing ends.
+    assert_eq!(
+        states(site.enroll(link(OTHER_REMOTE, 1)).await).await,
+        [RemoteState::Enrolled]
+    );
+    assert_eq!(put(OTHER_REMOTE, OTHER_REMOTE).await, StatusCode::TOO_MANY_REQUESTS);
 }
 
 fn import(display: DeviceId, name: &str) -> DisplayImport {

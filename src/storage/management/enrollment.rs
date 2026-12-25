@@ -304,7 +304,7 @@ impl Database {
         let (state, ..) = self.remote_standing(bridge, offer.link).await?;
         let details = offer.details.as_ref();
         let waits = match state {
-            RemoteState::Removed => Some("Removed from Politburo before. Pair the two relays anew to bring it back."),
+            RemoteState::Removed => Some("Revoked in Politburo. It needs its own enrollment and approval."),
             RemoteState::Elsewhere => Some("Already enrolled by itself or through another relay. It stays there."),
             _ if details.is_none() => {
                 Some("Not heard from yet. It joins by itself later, and its displays then wait for approval.")

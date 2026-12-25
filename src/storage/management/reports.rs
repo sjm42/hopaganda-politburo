@@ -542,10 +542,16 @@ impl Database {
 
     pub async fn mqtt_active(&self, relay: DeviceId) -> Result<bool> {
         self.journal.check()?;
-        Ok(self
-            .relay_epoch(relay)
-            .await?
-            .is_some_and(|epoch| self.journal.permitted(relay, epoch)))
+        let row = first(
+            &self.connection,
+            "SELECT epoch FROM managed_relays WHERE relay_id=?1 AND (via_relay IS NULL OR epoch=0)",
+            [relay.to_string()],
+        )
+        .await?;
+        Ok(match row {
+            Some(row) => self.journal.permitted(relay, row.get(0)?),
+            None => false,
+        })
     }
 
     pub async fn record_observation(

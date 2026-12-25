@@ -32,6 +32,8 @@ pub enum Error {
     DigestMismatch,
     #[error("backup belongs to another relay")]
     IdentityMismatch,
+    #[error("the relay's backup storage quota is full")]
+    BackupQuota,
     #[error("storage or recovery is unavailable")]
     Unavailable,
     #[error("CSRF token is missing or invalid")]

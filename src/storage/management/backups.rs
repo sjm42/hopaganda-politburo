@@ -27,21 +27,25 @@ impl Database {
         .get(0)?)
     }
 
-    pub async fn write_backup(&self, id: DeviceId, meta: ArchiveMetadata, bytes: Vec<u8>) -> Result<bool> {
+    pub async fn write_backup(
+        &self,
+        id: DeviceId,
+        uploader: DeviceId,
+        meta: ArchiveMetadata,
+        bytes: Vec<u8>,
+    ) -> Result<bool> {
         let relay = id.to_string();
+        let uploader = uploader.to_string();
         let latest = first(
             &self.connection,
             "SELECT id,digest FROM relay_backups WHERE relay_id=?1 ORDER BY id DESC LIMIT 1",
             [&*relay],
         )
         .await?;
-        let size = i64::try_from(bytes.len())?;
-        let state = self.state_dir.clone();
-        let disk_digest = meta.digest.clone();
-        tokio::task::spawn_blocking(move || files::durable_blob(&state, "backups", &disk_digest, &bytes)).await??;
         if let Some(row) = latest {
             let previous: String = row.get(1)?;
             if previous == meta.digest {
+                self.write_backup_blob(meta.digest, bytes).await?;
                 self.connection
                     .execute(
                         "UPDATE relay_backups SET firmware=COALESCE(firmware,?2),schema=COALESCE(schema,?3)
@@ -52,23 +56,48 @@ impl Database {
                 return Ok(false);
             }
         }
+        let size = i64::try_from(bytes.len())?;
+        // The storage owner serializes this check with archive writes and pruning. Both the backed-up relay and
+        // the authenticated uploader have a quota, so a bridge's uploads are bounded across all its pairings.
+        let used: i64 = required(
+            &self.connection,
+            "SELECT MAX(
+                COALESCE((SELECT SUM(size) FROM relay_backups WHERE relay_id=?1),0),
+                COALESCE((SELECT SUM(size) FROM relay_backups WHERE uploader_id=?2),0)
+             )",
+            params![relay.clone(), uploader.clone()],
+        )
+        .await?
+        .get(0)?;
+        if used > self.backup_quota_bytes - size {
+            return Err(Error::BackupQuota);
+        }
         let now = now_ms()?;
         let tx = self.connection.unchecked_transaction().await?;
         tx.execute(
-            "INSERT INTO relay_backups(relay_id,digest,size,stored_ms,firmware,schema) VALUES (?1,?2,?3,?4,?5,?6)",
+            "INSERT INTO relay_backups(relay_id,digest,size,stored_ms,firmware,schema,uploader_id)
+             VALUES (?1,?2,?3,?4,?5,?6,?7)",
             params![
                 relay.clone(),
-                meta.digest,
+                meta.digest.clone(),
                 size,
                 now,
                 meta.firmware,
-                meta.schema.map(i64::from)
+                meta.schema.map(i64::from),
+                uploader
             ],
         )
         .await?;
         audit(&tx, "relay", "backup-upload", &relay, None, now).await?;
+        self.write_backup_blob(meta.digest, bytes).await?;
         tx.commit().await?;
         Ok(true)
+    }
+
+    async fn write_backup_blob(&self, digest: String, bytes: Vec<u8>) -> Result<()> {
+        let state = self.state_dir.clone();
+        tokio::task::spawn_blocking(move || files::durable_blob(&state, "backups", &digest, &bytes)).await??;
+        Ok(())
     }
 
     pub async fn backup_rows(&self, id: DeviceId) -> Result<Vec<BackupRow>> {

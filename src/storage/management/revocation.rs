@@ -255,7 +255,6 @@ impl Database {
         while let Some(row) = rows.next().await? {
             let id = row.get::<String>(0)?.parse()?;
             let epoch = row.get(4)?;
-            let revoked = self.journal.revoked.get(&id).filter(|(r, _)| r.epoch > epoch);
             let status = row
                 .get::<Option<Vec<u8>>>(7)?
                 .and_then(|payload| serde_json::from_slice::<hopaganda_proto::managed::RelayStatus>(&payload).ok());
@@ -271,6 +270,11 @@ impl Database {
                 }),
                 None => None,
             };
+            let revoked = self
+                .journal
+                .revoked
+                .get(&id)
+                .filter(|(r, _)| via.is_some() || r.epoch > epoch);
             entries.push(RelayRow {
                 relay: id,
                 hostname,

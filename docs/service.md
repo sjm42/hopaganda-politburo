@@ -197,7 +197,8 @@ relays](https://github.com/sjm42/hopaganda-proto/blob/master/docs/device-api.md#
 strength of its own enrollment. `managed_relays` holds the bridge, the pairing mark and whether the bridge still lists
 the relay. A remote relay's credential digests are random, so nobody can sign in as it. The broker's permission
 callback grants an active bridge the topics of its active, listed remote relays at each operation. Revoking a remote
-relay disconnects its bridge once, which connects again and learns of the removal.
+relay disconnects its bridge once, which connects again and learns of the removal. A revoked relay can regain its
+identity through direct enrollment with fresh despot approval.
 
 The bridge uploads a remote relay's backups under that relay's ID. A remote relay fetches firmware itself, over its own
 Wi-Fi or the Service Wi-Fi, with a token that Politburo makes for it and puts in its config. The token opens the firmware
@@ -351,6 +352,12 @@ the despot session and a CSRF token. Every download records the archive ID and r
 Set `backup_retention_days` in Politburo's TOML to override the 30-day default. Politburo checks retention at
 startup and hourly, keeping the latest archive of every active relay. Zero days keeps only those latest
 archives. The retention job also removes unindexed backup files older than the cutoff.
+
+Set `backup_quota_bytes` to cap each relay's retained archive history. The default is 16 MiB per relay, and the
+minimum is 256 KiB. A bridged upload counts toward both the remote relay's quota and the bridge's total uploads.
+When upgrading, Politburo attributes existing archives to the recorded bridge, if any. Politburo returns 429 for
+a new snapshot that would exceed either quota, keeping the existing backups available. A repeat of the latest
+digest still succeeds. Age-based retention frees space for future uploads.
 
 Device HTTPS credentials permit upload for their own relay. Archive download and retirement are despot operations
 on the private UI. Restore stays on the relay's local admin UI, including replacement-hardware restore. Keep a

@@ -87,8 +87,9 @@ independently of Politburo under ordinary infrastructure backup controls.
 
 The private relay page lists backups and offers audited downloads for the despot. Configure
 `backup_retention_days` in Politburo's TOML. It defaults to 30 days and always preserves the latest backup
-for an active relay. Preserve the archive directory separately from Turso snapshots. Restore an archive through
-the relay's local admin UI.
+for an active relay. `backup_quota_bytes` defaults to 16 MiB for each relay's archive history and for each bridge's
+total uploads. When a new snapshot would exceed either limit, uploads return 429 until retention frees enough space.
+Preserve the archive directory separately from Turso snapshots. Restore an archive through the relay's local admin UI.
 
 ## Local and host recovery
 

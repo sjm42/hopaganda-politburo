@@ -38,9 +38,11 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/009_public_addresses.sql"),
     include_str!("../migrations/010_remote_relays.sql"),
     include_str!("../migrations/011_service_wifi.sql"),
+    include_str!("../migrations/012_backup_uploaders.sql"),
 ];
 const DAY_MS: i64 = 86_400_000;
 pub const DEFAULT_BACKUP_RETENTION_DAYS: u32 = 30;
+pub const DEFAULT_BACKUP_QUOTA_BYTES: i64 = 16 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct Storage(mpsc::Sender<Job>);
@@ -48,14 +50,23 @@ type Job = Box<dyn for<'a> FnOnce(&'a mut Database) -> Pin<Box<dyn Future<Output
 
 impl Storage {
     pub async fn open(state_dir: &Path, daily: bool) -> Result<(Self, tokio::task::JoinHandle<()>)> {
-        Self::open_configured(state_dir, daily.then_some(DEFAULT_BACKUP_RETENTION_DAYS)).await
+        Self::open_configured(
+            state_dir,
+            daily.then_some(DEFAULT_BACKUP_RETENTION_DAYS),
+            DEFAULT_BACKUP_QUOTA_BYTES,
+        )
+        .await
     }
 
     pub async fn open_configured(
         state_dir: &Path,
         backup_days: Option<u32>,
+        backup_quota_bytes: i64,
     ) -> Result<(Self, tokio::task::JoinHandle<()>)> {
-        let mut db = Database::open(state_dir).await?;
+        if backup_quota_bytes < hopaganda_proto::managed::MAX_ARCHIVE_BYTES as i64 {
+            return Err(Error::Invalid("backup_quota_bytes must fit one maximum-size archive"));
+        }
+        let mut db = Database::open(state_dir, backup_quota_bytes).await?;
         let (sender, mut receiver) = mpsc::channel::<Job>(32);
         let task = tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(60));
@@ -113,6 +124,7 @@ pub struct Database {
     /// The connection's `total_changes()` when last checked, for the page change counter.
     written: i64,
     state_dir: PathBuf,
+    backup_quota_bytes: i64,
     enrollment: management::Enrollments,
     journal: management::Journal,
     /// The POSIX rule relays without a time zone of their own get, empty for UTC.
@@ -157,7 +169,7 @@ pub struct Publication {
 }
 
 impl Database {
-    async fn open(path: &Path) -> Result<Self> {
+    async fn open(path: &Path, backup_quota_bytes: i64) -> Result<Self> {
         DirBuilder::new().recursive(true).mode(0o700).create(path)?;
         let state_dir = path.canonicalize()?;
         let lock = OpenOptions::new()
@@ -210,6 +222,7 @@ impl Database {
             written: 0,
             server_zone: String::new(),
             state_dir,
+            backup_quota_bytes,
             _lock: lock,
         })
     }
@@ -458,7 +471,8 @@ impl Database {
                  FROM managed_outbox o JOIN managed_revisions r
                    ON r.relay_id=o.relay_id AND r.stream=o.stream AND r.revision=o.generation
              ) p LEFT JOIN managed_relays m ON m.relay_id=p.relay_id
-             WHERE COALESCE(m.fenced,0)=0 ORDER BY p.generation,p.relay_id,p.stream",
+             WHERE COALESCE(m.fenced,0)=0 AND (m.via_relay IS NULL OR m.epoch=0)
+             ORDER BY p.generation,p.relay_id,p.stream",
                 (),
             )
             .await?;

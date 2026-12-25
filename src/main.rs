@@ -76,6 +76,8 @@ struct Config {
     state_dir: PathBuf,
     #[serde(default = "backup_retention_days")]
     backup_retention_days: u32,
+    #[serde(default = "backup_quota_bytes")]
+    backup_quota_bytes: i64,
     operator: tls::OperatorListener,
     device: tls::DeviceListener,
     mqtt: mqtt::Broker,
@@ -96,6 +98,10 @@ impl Config {
 
 fn backup_retention_days() -> u32 {
     storage::DEFAULT_BACKUP_RETENTION_DAYS
+}
+
+fn backup_quota_bytes() -> i64 {
+    storage::DEFAULT_BACKUP_QUOTA_BYTES
 }
 
 #[tokio::main]
@@ -180,9 +186,13 @@ async fn serve(config: Config) -> Result<()> {
     let central = config.mqtt.central_account()?;
     let broker_access = config.mqtt.device_access(config.broker_control.relay_uri.clone())?;
     let (callback, management) = config.broker_control.open().await?;
-    let (storage, mut owner) = Storage::open_configured(&config.state_dir, Some(config.backup_retention_days))
-        .await
-        .context("open Politburo storage")?;
+    let (storage, mut owner) = Storage::open_configured(
+        &config.state_dir,
+        Some(config.backup_retention_days),
+        config.backup_quota_bytes,
+    )
+    .await
+    .context("open Politburo storage")?;
     let zone = zone::load();
     tracing::info!(zone = zone.label(), rule = zone.rule, "Server time zone");
     storage

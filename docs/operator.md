@@ -35,9 +35,9 @@ heard from yet** there, or paired with a bridge that was enrolled before, wait f
 - Fleet and its page show the LoRa signal both ways: how the bridge hears it, and how it hears the bridge. A short press
   of BOOT on either relay [measures it now](flows.md#check-the-lora-signal).
 - While the bridge is offline or revoked, the remote relay counts as offline and shows its last content.
-- To remove it, use **Revoke access** on its page. It keeps its last content and does not come back until both relays
-  are paired anew with another key. If the pairing merely ends at the bridge, Fleet says **No longer paired with its
-  bridge**.
+- To remove it, use **Revoke access** on its page. It keeps its last content. To restore that identity, enroll the
+  relay directly over Wi-Fi and approve it in Politburo. If the pairing merely ends at the bridge, Fleet says
+  **No longer paired with its bridge**.
 
 [What the relays do](https://github.com/sjm42/hopaganda-proto/blob/master/docs/enrollment.md#remote-relays-over-lora)
 

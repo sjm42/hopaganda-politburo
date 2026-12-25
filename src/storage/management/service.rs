@@ -146,14 +146,14 @@ impl Database {
         self.journal.check()?;
         let row = first(
             &self.connection,
-            "SELECT relay_id, epoch FROM managed_relays WHERE download_hash=?1 AND via_relay IS NOT NULL",
+            "SELECT relay_id FROM managed_relays WHERE download_hash=?1 AND via_relay IS NOT NULL AND epoch=0",
             [secret.to_vec()],
         )
         .await?;
         let Some(row) = row else { return Ok(None) };
         let key: String = row.get(0)?;
         let relay = key.parse()?;
-        if !self.journal.permitted(relay, row.get(1)?) {
+        if !self.journal.permitted(relay, 0) {
             return Ok(None);
         }
         self.connection

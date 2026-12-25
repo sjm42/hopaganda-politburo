@@ -1,5 +1,5 @@
 //! Remote relays: reached over LoRa through an enrolled relay, their bridge. The bridge's enrollment vouches for the
-//! relays paired with it: the despot sees those it has at its enrollment, and later ones are enrolled without asking.
+//! relays paired with it: the despot sees those it has at its enrollment, and previously unknown ones can enroll later.
 //! They get no credentials: the bridge submits their displays and carries their topics.
 use hopaganda_proto::managed::{
     RemoteEnrollment, RemoteLink, RemoteList, RemoteOffer, RemotePairing, RemoteReply, RemoteStanding, RemoteState,
@@ -154,22 +154,22 @@ impl Database {
         )
         .await?
         else {
-            return only(RemoteState::Unknown);
+            return only(if self.journal.permitted(link.relay, 0) {
+                RemoteState::Unknown
+            } else {
+                RemoteState::Removed
+            });
         };
-        let active = self.journal.permitted(link.relay, row.get(0)?);
+        let epoch = row.get(0)?;
         let via = row
             .get::<Option<String>>(1)?
             .map(|id| id.parse::<DeviceId>())
             .transpose()?;
+        if !self.journal.permitted(link.relay, epoch) || (via.is_some() && epoch != 0) {
+            return only(RemoteState::Removed);
+        }
         let mark = link.pairing.to_string();
         let same_pairing = via == Some(bridge) && row.get::<Option<String>>(2)?.as_deref() == Some(&*mark);
-        if !active {
-            return only(if same_pairing {
-                RemoteState::Removed
-            } else {
-                RemoteState::Unknown
-            });
-        }
         let Some(via) = via else {
             return only(RemoteState::Elsewhere);
         };
@@ -256,9 +256,6 @@ impl Database {
         if state != RemoteState::Unknown {
             return Ok(reply(state));
         }
-        if self.journal.needs_kick(relay) {
-            return Err(Error::Unavailable);
-        }
         let choices = ImportChoices {
             wifi: false,
             displays: true,
@@ -273,15 +270,13 @@ impl Database {
         let tx = self.connection.unchecked_transaction().await?;
         tx.execute("INSERT INTO relays(id) VALUES (?1) ON CONFLICT(id) DO NOTHING", [&*key])
             .await?;
-        // Nobody knows secrets with these hashes, so the relay cannot sign in by itself.
+        // A bridge can only create a new enrollment at epoch zero. Nobody can sign in as it with these hashes.
         tx.execute(
-            "INSERT OR REPLACE INTO managed_relays
+            "INSERT INTO managed_relays
              (relay_id, model, firmware, build, device_hash, mqtt_hash, epoch, fenced, settings, display_defaults,
-              via_relay, via_pairing, via_listed, service_wifi, site_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10, ?11, 1,
-              (SELECT service_wifi FROM managed_relays WHERE relay_id=?1),
-              COALESCE((SELECT site_id FROM managed_relays WHERE relay_id=?1),
-                       (SELECT site_id FROM managed_relays WHERE relay_id=?10)))",
+              via_relay, via_pairing, via_listed, site_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0, ?7, ?8, ?9, ?10, 1,
+              (SELECT site_id FROM managed_relays WHERE relay_id=?9))",
             params![
                 key.clone(),
                 details.model,
@@ -289,7 +284,6 @@ impl Database {
                 details.build,
                 random()?.to_vec(),
                 random()?.to_vec(),
-                self.journal.epoch(relay),
                 serde_json::to_string(&policy.relay_settings)?,
                 serde_json::to_string(&policy.display_defaults)?,
                 bridge.to_string(),
@@ -326,7 +320,7 @@ impl Database {
         if relay == bridge || !self.speaks_for(bridge, relay).await? {
             return Err(Error::NotFound);
         }
-        self.write_backup(relay, meta, bytes).await
+        self.write_backup(relay, bridge, meta, bytes).await
     }
 
     /// A display newly paired with a remote relay of `bridge`.

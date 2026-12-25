@@ -1,5 +1,6 @@
 state_dir = "/var/lib/politburo"
 backup_retention_days = 30
+backup_quota_bytes = 16_777_216
 
 [operator]
 # Operator GUI and API. Use HTTPS here for an SSH tunnel or direct access on a management network.

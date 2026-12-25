@@ -833,7 +833,7 @@ async fn backup_migration_preserves_the_pre_history_archive() {
         crate::files::archive_metadata(RELAY_A, &bytes, &format!("sha-256=:{}:", STANDARD.encode(sha))).unwrap();
     assert!(
         !store
-            .call(move |db| Box::pin(db.write_backup(RELAY_A, metadata, bytes)))
+            .call(move |db| Box::pin(db.write_backup(RELAY_A, RELAY_A, metadata, bytes)))
             .await
             .unwrap()
     );
@@ -1039,6 +1039,73 @@ async fn backup_size_digest_identity_and_idempotence() {
         }
     }
     panic!("expected rate limit");
+}
+
+#[tokio::test]
+async fn backup_quota_rejects_new_archives_and_keeps_each_relays_latest() {
+    let temp = tempdir().unwrap();
+    let quota = managed::MAX_ARCHIVE_BYTES;
+    let (store, _) = Storage::open_configured(temp.path(), None, quota as i64).await.unwrap();
+    let broker = broker_access();
+    let api = Api::new(store.clone(), broker.clone()).router();
+    let a = enrolled(&store, &api, &broker, RELAY_A, 12).await;
+    let b = enrolled(&store, &api, &broker, RELAY_B, 13).await;
+    let archive = |relay: DeviceId, revision: u8, size: usize| {
+        let mut bytes = format!(r#"{{"state":{{"device":"{relay}","revision":{revision}}}}}"#).into_bytes();
+        bytes.resize(size, b' ');
+        bytes
+    };
+    let upload = async |credentials: &managed::Credentials, bytes: &[u8]| {
+        let auth = bearer(&credentials.device_token);
+        let digest = format!("sha-256=:{}:", STANDARD.encode(Sha256::digest(bytes)));
+        request(
+            &api,
+            "PUT",
+            "/device/v1/backup",
+            &[
+                ("authorization", &auth),
+                ("content-type", "application/octet-stream"),
+                ("content-digest", &digest),
+            ],
+            bytes.to_vec(),
+        )
+        .await
+    };
+    let blob = |bytes: &[u8]| temp.path().join("backups").join(hex::encode(Sha256::digest(bytes)));
+    let old = archive(RELAY_A, 1, quota / 2);
+    let latest = archive(RELAY_A, 2, quota / 2);
+    let next = archive(RELAY_A, 3, quota / 2);
+    assert_eq!(upload(&a, &old).await.status(), StatusCode::CREATED);
+    assert_eq!(upload(&a, &latest).await.status(), StatusCode::CREATED);
+    assert_eq!(upload(&a, &latest).await.status(), StatusCode::OK);
+    device_error(
+        upload(&a, &next).await,
+        StatusCode::TOO_MANY_REQUESTS,
+        ErrorCode::RateLimited,
+    )
+    .await;
+    assert!(!blob(&next).exists());
+    let rows = store.call(|db| Box::pin(db.backup_rows(RELAY_A))).await.unwrap();
+    assert_eq!(rows.len(), 2);
+    let latest_id = rows[0].id;
+    let restored = store
+        .call(move |db| Box::pin(db.download_backup(RELAY_A, latest_id)))
+        .await
+        .unwrap();
+    assert_eq!(restored, latest);
+    assert_eq!(
+        upload(&b, &archive(RELAY_B, 1, quota)).await.status(),
+        StatusCode::CREATED
+    );
+
+    let now = crate::storage::now_ms().unwrap();
+    store
+        .call(move |db| Box::pin(db.prune_backups(now + 1_000, 0)))
+        .await
+        .unwrap();
+    assert!(!blob(&old).exists());
+    assert!(blob(&latest).exists());
+    assert_eq!(upload(&a, &next).await.status(), StatusCode::CREATED);
 }
 
 pub(super) fn display_file(version: &str) -> Vec<u8> {

@@ -140,7 +140,7 @@ impl IntoResponse for DeviceError {
             Error::Protocol(hopaganda_proto::Error::TooLarge) => (Status::PAYLOAD_TOO_LARGE, Code::TooLarge),
             Error::DigestMismatch => (Status::BAD_REQUEST, Code::DigestMismatch),
             Error::IdentityMismatch => (Status::UNPROCESSABLE_ENTITY, Code::IdentityMismatch),
-            Error::RateLimit => (Status::TOO_MANY_REQUESTS, Code::RateLimited),
+            Error::RateLimit | Error::BackupQuota => (Status::TOO_MANY_REQUESTS, Code::RateLimited),
             Error::Invalid(_) | Error::Protocol(_) => (Status::BAD_REQUEST, Code::Invalid),
             _ => (Status::SERVICE_UNAVAILABLE, Code::Unavailable),
         };
@@ -381,7 +381,7 @@ async fn store_backup(api: Api, remote: Option<DeviceId>, request: Request) -> D
         .store
         .call(move |db| {
             Box::pin(with_device(db, token, peer, async move |db, relay| match remote {
-                None => db.write_backup(relay, metadata, bytes.to_vec()).await,
+                None => db.write_backup(relay, relay, metadata, bytes.to_vec()).await,
                 Some(remote) => db.remote_backup(relay, remote, metadata, bytes.to_vec()).await,
             }))
         })
